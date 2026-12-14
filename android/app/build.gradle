@@ -1,6 +1,7 @@
 plugins { id 'com.android.application' }
 
 def ksFile = file(System.getenv("KEYSTORE_FILE") ?: "release.keystore")
+def useRelease = ksFile.exists() && System.getenv("KEYSTORE_PASSWORD")
 
 android {
     namespace 'io.github.kshitijrmbj.policies'
@@ -14,7 +15,7 @@ android {
     }
     signingConfigs {
         release {
-            if (ksFile.exists() && System.getenv("KEYSTORE_PASSWORD")) {
+            if (useRelease) {
                 storeFile ksFile
                 storePassword System.getenv("KEYSTORE_PASSWORD")
                 keyAlias 'policies'
@@ -25,7 +26,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig (ksFile.exists() && System.getenv("KEYSTORE_PASSWORD")) ? signingConfigs.release : signingConfigs.debug
+            signingConfig = useRelease ? signingConfigs.release : signingConfigs.debug
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
