@@ -18,12 +18,12 @@ jobs:
       - name: Unlock signing key (if the KEYSTORE_PASSWORD secret is set)
         env: { KEYSTORE_PASSWORD: "${{ secrets.KEYSTORE_PASSWORD }}" }
         run: |
-          if [ -n "$KEYSTORE_PASSWORD" ]; then
-            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/release.keystore.enc -out android/app/release.keystore -pass env:KEYSTORE_PASSWORD
-            echo "SIGNED=release" >> $GITHUB_ENV
-          else
-            echo "SIGNED=preview" >> $GITHUB_ENV
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the KEYSTORE_PASSWORD secret (Settings > Secrets and variables > Actions) so every build is signed with the same permanent key."
+            exit 1
           fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/release.keystore.enc -out android/app/release.keystore -pass env:KEYSTORE_PASSWORD
+          echo "SIGNED=release" >> $GITHUB_ENV
       - name: Build
         working-directory: android
         env: { KEYSTORE_PASSWORD: "${{ secrets.KEYSTORE_PASSWORD }}" }
@@ -33,8 +33,8 @@ jobs:
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk PolicyRepository.apk
           gh release create "apk-${{ github.run_number }}" PolicyRepository.apk \
-            --title "Policy repository app (build ${{ github.run_number }}, $SIGNED)" \
-            --notes "Install PolicyRepository.apk on your Android phone. App content updates by itself; reinstall only when a new build is announced." --latest
+            --title "Policy repository app (build ${{ github.run_number }})" \
+            --notes "Install PolicyRepository.apk on your Android phone. Signed with the app's permanent key, so it installs over any earlier version. App content updates by itself." --latest
       - name: Remove the unlocked key
         if: always()
         run: rm -f android/app/release.keystore
