@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+
+def ksFile = file(System.getenv("KEYSTORE_FILE") ?: "release.keystore")
+
+android {
+    namespace 'io.github.kshitijrmbj.policies'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'io.github.kshitijrmbj.policies'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    signingConfigs {
+        release {
+            if (ksFile.exists() && System.getenv("KEYSTORE_PASSWORD")) {
+                storeFile ksFile
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias 'policies'
+                keyPassword System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig (ksFile.exists() && System.getenv("KEYSTORE_PASSWORD")) ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

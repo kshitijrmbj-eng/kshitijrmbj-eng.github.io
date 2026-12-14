@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "io.github.kshitijrmbj.policies",
+    "sha256_cert_fingerprints": ["59:89:9B:03:4E:C0:1B:1D:5A:02:F9:E8:D8:F4:83:5D:B6:9D:AB:B5:DC:F2:F1:84:8D:44:9F:94:C6:0E:37:9F"]
+  }
+}]
