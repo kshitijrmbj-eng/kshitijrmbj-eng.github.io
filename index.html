@@ -387,14 +387,26 @@ async function pdfText(file,onStep){
     const rows={};for(const t of tc.items){if(!t.str)continue;const y=Math.round(t.transform[5]/3);(rows[y]??=[]).push(t)}
     text+=Object.keys(rows).sort((a,b)=>b-a).map(y=>rows[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(t=>t.str).join('  ')).join('\n')+'\n';
   }
+  if(text.replace(/\s/g,'').length<200&&!needSign()){
+    onStep&&onStep('This looks like a scanned PDF. Reading it with Google Drive’s free text recognition…');
+    try{const t2=await driveOcr(file);if(t2.replace(/\s/g,'').length>=100)return t2}catch(e){}
+  }
   if(text.replace(/\s/g,'').length<200){
-    onStep&&onStep('This looks like a scanned PDF. Reading the pages on your phone (about a minute)…');
+    onStep&&onStep('Reading the scanned pages on your phone (about a minute)…');
     ocrP??=loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');await ocrP;
     const w=await Tesseract.createWorker('eng');
     for(let i=1;i<=Math.min(doc.numPages,4);i++){const pg=await doc.getPage(i);const vp=pg.getViewport({scale:2});const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;const r=await w.recognize(c);text+=r.data.text+'\n'}
     await w.terminate();
   }
   return text;
+}
+async function driveOcr(file){
+  const fd=new FormData();
+  fd.append('metadata',new Blob([JSON.stringify({name:'Policy reading (temporary)',mimeType:'application/vnd.google-apps.document'})],{type:'application/json'}));
+  fd.append('file',file);
+  const r=await g('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&ocrLanguage=en&fields=id',{method:'POST',body:fd});
+  try{const t=await g(`https://www.googleapis.com/drive/v3/files/${r.id}/export?mimeType=text/plain`);return typeof t.raw==='string'?t.raw:JSON.stringify(t)}
+  finally{g(`https://www.googleapis.com/drive/v3/files/${r.id}`,{method:'DELETE'}).catch(()=>{})}
 }
 const INSURERS=['ICICI Lombard','HDFC ERGO','Bajaj Allianz','Bajaj General','Tata AIG','Reliance General','New India Assurance','United India Insurance','National Insurance','Oriental Insurance','IFFCO Tokio','SBI General','Cholamandalam MS','Chola MS','Royal Sundaram','Future Generali','Generali Central','Liberty General','Shriram General','Universal Sompo','Kotak Mahindra General','Zurich Kotak','Magma HDI','Magma General','Go Digit','Digit General','Acko General','Navi General','Raheja QBE','Zuno General','Edelweiss General','Star Health','Niva Bupa','Max Bupa','Care Health','Religare Health','Aditya Birla Health','ManipalCigna','Manipal Cigna','Galaxy Health','Narayana Health','Agriculture Insurance','ECGC','LIC','Life Insurance Corporation','HDFC Life','ICICI Prudential','SBI Life','Max Life','Axis Max Life','Tata AIA','Kotak Life','Bajaj Allianz Life','PNB MetLife'];
 const ADDONS=[['Zero Depreciation',/zero\s*dep|nil\s*dep|depreciation\s*(waiver|reimbursement|cover)/i],['Engine Protect',/engine\s*(protect|secure|guard)|hydrostatic/i],['Road Side Assistance',/road\s*side\s*assist|\bRSA\b/i],['Consumables',/consumable/i],['NCB Protect',/ncb\s*protect|no\s*claim\s*bonus\s*protect/i],['Return to Invoice',/return\s*to\s*invoice|\bRTI\b|invoice\s*(price|cover)/i],['Key Replacement',/key\s*(replacement|protect|loss)/i],['Tyre Protect',/tyre/i],['Loss of Personal Belongings',/personal\s*belonging/i],['Daily Allowance',/daily\s*(allowance|cash)/i],['EMI Protect',/emi\s*protect/i],['Passenger Cover',/unnamed\s*passenger|pa\s*(cover)?\s*(for|to)\s*passenger/i],['Paid Driver Cover',/paid\s*driver/i]];
@@ -628,7 +640,7 @@ function paintSetup(){
   for(const a of ['#folderLink','#sheetLink','#renLink'])$(a).classList.toggle('hide',!c);
   const rows=[[c?'g':'y',c?'Google Drive repository registered':'Not set up yet','Folder “Insurance Policy Repository” with the “Policy Register” sheet'],[S.loadErr?'r':c?'g':'',S.loadErr?'Google Sheets: '+S.loadErr:'Google Sheets',c?`${S.pol.length} policies, ${S.subs.length} sub-agents`:''],[S.calState==='ok'?'g':S.calState==='err'?'r':'y','Google Calendar',S.calState==='ok'?'Reminders are being added':S.calState==='err'?S.calErr:'A reminder is added when you save each policy (connect Google Calendar in claude.ai Settings → Connectors if it isn’t yet)']];
   if(!mcp)rows.unshift(['y','Sign in with Google','Tap the button at the top to connect your Drive, Sheets and Calendar.']);
-  rows.push(['g','PDF reading','Free: details are read on your phone. Always check them before saving.']);
+  rows.push(['g','PDF reading','Free: text PDFs are read on your phone, scanned PDFs by Google Drive’s free text recognition. Always check before saving.']);
   $('#stat').innerHTML=rows.map(r=>`<div><span class="dot ${r[0]}"></span><b>${esc(r[1])}</b><span class="muted">${esc(r[2])}</span></div>`).join('');
 }
 
