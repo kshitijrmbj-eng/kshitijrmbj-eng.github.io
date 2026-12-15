@@ -127,8 +127,9 @@ dialog h3{font-size:20px;margin-bottom:6px}
       <label>Period to (expiry)<input id="f_to" inputmode="numeric" placeholder="dd/mm/yyyy" required></label>
       <label>Sum insured / IDV (₹)<input id="f_si" inputmode="decimal"></label>
       <label>Net premium, before GST (₹)<input id="f_net" inputmode="decimal"></label>
+      <label>GST (₹)<input id="f_gst" inputmode="decimal"></label>
       <label>Total premium incl. GST (₹)<input id="f_prem" inputmode="decimal"></label>
-    </div></fieldset>
+    </div><p class="muted" style="margin:8px 0 0" id="premHint">Total premium = net premium + GST.</p></fieldset>
     <fieldset><legend>From you</legend><div class="grid">
       <label>Insured phone number<input id="f_phone" type="tel" inputmode="tel" required placeholder="10-digit mobile"></label>
       <label>Sub-agent<input id="f_sub" list="subList" required placeholder="Pick or type a new name"></label>
@@ -138,6 +139,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
       <label>Make / model<input id="f_model"></label>
       <label>Year of manufacture<input id="f_yom" inputmode="numeric"></label>
       <label>OD premium (₹)<input id="f_od" inputmode="decimal"></label>
+      <label>Add-on premium (₹)<input id="f_addp" inputmode="decimal"></label>
       <label>TP premium (₹)<input id="f_tp" inputmode="decimal"></label>
       <label style="grid-column:1/-1">Add-ons given<textarea id="f_addons" placeholder="Zero depreciation, Engine protect, RSA…"></textarea></label>
     </div></fieldset>
@@ -189,9 +191,12 @@ dialog h3{font-size:20px;margin-bottom:6px}
   <div class="grid">
     <label>Amount received (₹)<input id="pd_amt" inputmode="decimal" required></label>
     <label>Received by<select id="pd_mode"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Online / NEFT / card</option><option>Through sub-agent</option><option>Other</option></select></label>
+    <label>Received in account<input id="pd_acct" list="acctList" placeholder="e.g. SBI current, cash in hand"></label>
     <label>Reference (UPI ref, cheque no.)<input id="pd_ref"></label>
     <label>Date received<input id="pd_date" inputmode="numeric" placeholder="dd/mm/yyyy" required></label>
   </div>
+  <datalist id="acctList"></datalist>
+  <div id="pd_hist"></div>
   <div id="pd_msg"></div>
   <div class="row" style="margin-top:12px"><button type="submit" id="pd_save">Save payment</button><button type="button" class="ghost" id="pd_cancel">Cancel</button></div>
 </form></dialog>
@@ -222,7 +227,7 @@ const FOLDER='Insurance Policy Repository',BOOK='Policy Register';
 const COLS=['Saved on','Policy type','Insurance company','Policy number','Insured name','Insured phone','Sub-agent','Agent (as per policy)','Period from','Period to (expiry)','Sum insured / IDV','Net premium','Total premium (incl. GST)','Registration no','Make / model','Year of manufacture','Add-ons','OD premium','TP premium','Fire locations','Commission on (₹)','Commission %','Commission (₹)','Sub-agent share %','Sub-agent payout (₹)','Payout status','Your net commission (₹)','Policy PDF','Calendar reminder','Details (JSON)','Premium paid by','Payment reference','Premium recovery'];
 const LOCCOLS=['Policy number','Insured name','Location no','Address','Occupancy / description','Sum insured','Saved on'];
 const SUBCOLS=['Sub-agent','Default share %','Added on'];
-const PAYCOLS=['Payment date','Policy number','Insurance company','Policy expiry','Insured name','Insured phone','Amount (₹)','Received by','Reference','Note','Recorded on'];
+const PAYCOLS=['Payment date','Policy number','Insurance company','Policy expiry','Insured name','Insured phone','Amount (₹)','Received by','Received in account','Reference','Note','Recorded on'];
 const TYPES=['All','Motor','Fire','Health','Other'];
 let mcp=null,tok=null,tokExp=0,tokClient=null,who='';
 const S={cfg:null,pol:[],subs:[],file:null,editRow:0,editOld:null,busy:false,filter:'All',pays:[],gid:{}};
@@ -363,8 +368,8 @@ async function addPaymentsTab(id){
   const sh=dig(r,'sheetId');
   if(sh!==undefined)await call(SHEETS,'update_spreadsheet',{spreadsheetId:id,requests:[
     {repeatCell:{range:{sheetId:sh,startRowIndex:0,endRowIndex:1},cell:{userEnteredFormat:{textFormat:{bold:true},backgroundColorStyle:{rgbColor:{red:.93,green:.95,blue:1}}}},fields:'userEnteredFormat.textFormat.bold,userEnteredFormat.backgroundColorStyle'}},
-    ...[[0,1],[3,4],[10,11]].map(([a,b])=>({repeatCell:{range:{sheetId:sh,startRowIndex:1,startColumnIndex:a,endColumnIndex:b},cell:{userEnteredFormat:{numberFormat:{type:'DATE',pattern:'dd/mm/yyyy'}}},fields:'userEnteredFormat.numberFormat'}}))]});
-  await call(SHEETS,'update_values',{spreadsheetId:id,range:'Payments!A1:K1',values:[PAYCOLS]});
+    ...[[0,1],[3,4],[11,12]].map(([a,b])=>({repeatCell:{range:{sheetId:sh,startRowIndex:1,startColumnIndex:a,endColumnIndex:b},cell:{userEnteredFormat:{numberFormat:{type:'DATE',pattern:'dd/mm/yyyy'}}},fields:'userEnteredFormat.numberFormat'}}))]});
+  await call(SHEETS,'update_values',{spreadsheetId:id,range:'Payments!A1:L1',values:[PAYCOLS]});
   return sh;
 }
 async function setup(){
@@ -398,7 +403,7 @@ async function loadData(){
     const [p,s,meta]=await Promise.all([call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Policies!A1:AG'}),call(SHEETS,'get_values',{spreadsheetId:sid(),range:"'Sub-agents'!A2:C"}),call(SHEETS,'get_meta',{spreadsheetId:sid()}).catch(()=>null)]);
     if(meta){S.gid={};for(const x of meta.sheets||[])S.gid[x.properties.title]=x.properties.sheetId;
       if(S.gid.Payments===undefined){try{S.gid.Payments=await addPaymentsTab(sid())}catch{}}}
-    try{S.pays=(dig(await call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Payments!A2:K'}),'values')||[]).map((r,i)=>({row:i+2,date:r[0]||'',no:r[1]||'',insurer:r[2]||'',to:r[3]||'',name:r[4]||'',phone:r[5]||'',amt:num(r[6]),mode:r[7]||'',ref:r[8]||'',note:r[9]||''})).filter(x=>x.amt||x.no)}catch{S.pays=[]}
+    try{S.pays=(dig(await call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Payments!A2:L'}),'values')||[]).map((r,i)=>({row:i+2,date:r[0]||'',no:r[1]||'',insurer:r[2]||'',to:r[3]||'',name:r[4]||'',phone:r[5]||'',amt:num(r[6]),mode:r[7]||'',acct:r[8]||'',ref:r[9]||'',note:r[10]||''})).filter(x=>x.amt||x.no)}catch{S.pays=[]}
     const rows=dig(p,'values')||[];
     if(rows[0]&&rows[0][20]===COLS[20]&&rows[0][30]!==COLS[30]){try{await call(SHEETS,'update_spreadsheet',{spreadsheetId:sid(),requests:[{appendDimension:{sheetId:0,dimension:'COLUMNS',length:4}}]});await call(SHEETS,'update_values',{spreadsheetId:sid(),range:'Policies!AE1:AG1',values:[COLS.slice(30)]})}catch{}}
     if(rows[0]&&rows[0][20]!==COLS[20]){S.cfg=null;ls.set('pr_cfg2',null);S.pol=[];S.subs=[];$('#hstat').textContent='Please set up the new register';paint();return}
@@ -495,8 +500,15 @@ function parsePolicy(t){
   const sumInsured=amt(flat,'total\\s*idv|insured\\s*declared\\s*value|total\\s*sum\\s*insured|floater\\s*si|sum\\s*insured|sum\\s*assured');
   const totalPremium=amt(flat,'total\\s*premium\\s*(?:payable|paid|\\(incl|including)|final\\s*premium|premium\\s*payable|total\\s*amount\\s*(?:payable|paid)|gross\\s*premium|total\\s*premium|(?:^|\\n)\\s*total(?=\\s*:)');
   const netPremium=amt(flat,'net\\s*premium|premium\\s*\\(?(?:before|excl\\.?|excluding)\\s*(?:gst|tax)|total\\s*package\\s*premium|taxable\\s*value|(?:^|\\n)\\s*premium(?=\\s*:)');
+  const gstOne=re=>{const m=flat.match(re);return m?money(m[1]):null};
+  const gNum='[^\\n\\d]{0,30}?(?:Rs\\.?|INR|₹)?\\s*([\\d,]+(?:\\.\\d{1,2})?)';
+  const pct='(?:\\s*@?\\s*\\(?\\d{1,2}(?:\\.\\d+)?\\s*%\\)?)?';
+  let gst=gstOne(new RegExp('\\b(?:total\\s*)?(?:gst|igst|goods\\s*(?:and|&)\\s*services?\\s*tax)\\b(?!\\s*(?:in\\b|no\\b|number|reg|registration|#|identification|state\\s*code))(?:\\s*amount)?'+pct+gNum,'i'));
+  const cg=gstOne(new RegExp('cgst\\b(?:\\s*amount)?'+pct+gNum,'i')),sg=gstOne(new RegExp('(?:sgst|utgst)\\b(?:\\s*amount)?'+pct+gNum,'i'));
+  if(!gst&&cg&&sg)gst=r2(cg+sg);
+  const baseGuess=netPremium||totalPremium;if(gst&&baseGuess&&(gst>baseGuess*0.3||gst<baseGuess*0.04))gst=null;
   const sub=grab(flat,[/(?:business\s*associate|sub[\s\-]*agent|posp)\s*name\s*[:\-]?\s*([A-Za-z][A-Za-z .]{2,50}?)(?=\s{2,}|\n|$)/i]);
-  const x={sub,policyType:type,insurer,policyNumber,insuredName,agentName,periodFrom:from?ymd(from):'',periodTo:to?ymd(to):'',sumInsured,netPremium,totalPremium,motor:null,fire:null};
+  const x={sub,policyType:type,insurer,policyNumber,insuredName,agentName,periodFrom:from?ymd(from):'',periodTo:to?ymd(to):'',sumInsured,netPremium,totalPremium,gst,motor:null,fire:null};
   if(type==='Motor'){
     const near=flat.match(/registration\s*(?:no|number|mark)\.?[^\n]{0,60}/i);
     const regRe=/\b([A-Z]{2}[\s\-]?\d{1,2}[\s\-]?[A-Z]{0,3}[\s\-]?\d{3,4})\b/;
@@ -505,6 +517,7 @@ function parsePolicy(t){
       makeModel:grab(flat,[/make\s*(?:\/|&|and)?\s*model\s*(?:\/\s*variant)?\s*[:\-]?\s*([A-Za-z0-9][^\n]{2,60}?)(?=\s{2,}|\n|$)/i,/(?:make|manufacturer)\s*[:\-]?\s*([A-Za-z][^\n]{2,40}?)(?=\s{2,}|\n|$)/i]),
       yearOfManufacture:+grab(flat,[/(?:year\s*of\s*(?:manufacture|mfg)|mfg\.?\s*year|manufacturing\s*year|year\s*of\s*make)\s*[:\-]?\s*((?:19|20)\d{2})/i])||null,
       addOns:ADDONS.filter(([n,re])=>re.test(flat)).map(a=>a[0]),
+      addonPremium:amt(flat,'(?:total\\s*)?add[\\s\\-]*on\\s*(?:covers?\\s*)?premium|total\\s*add[\\s\\-]*on(?:s|\\s*covers?)?|additional\\s*covers?\\s*premium'),
       odPremium:amt(flat,'(?:total|net)\\s*(?:own\\s*damage|od)\\s*premium|own\\s*damage\\s*premium|basic\\s*od\\s*premium|od\\s*premium'),
       tpPremium:amt(flat,'(?:total|net)\\s*(?:liability|third\\s*party|tp)\\s*premium|liability\\s*premium|third\\s*party\\s*premium|tp\\s*premium')};
   }
@@ -530,6 +543,16 @@ function calc(){
   const pay=num(C('pay').value)||0;
   $('#c_net').textContent=amt!==null?`Your net commission: ${inr(r2(amt-pay))||'₹0'}`:'Your net commission: –';
 }
+const gstRate=t=>t==='Health'||t==='Life'?0:0.18;
+function premCalc(){
+  const t=F('type').value,m=t==='Motor';
+  const od=num(F('od').value),ad=num(F('addp').value),tp=num(F('tp').value);
+  if(m&&(od!==null||tp!==null||ad!==null))F('net').value=r2((od||0)+(ad||0)+(tp||0));
+  $('#premHint').textContent=m?'Motor: total premium = OD + add-on + TP premium (shown as net premium) + GST.':'Total premium = net premium + GST.'+(gstRate(t)?'':' Individual health and life cover has no GST since 22/09/2025; enter it if your policy shows GST.');
+  const base=num(F('net').value);if(base===null)return;
+  if(!F('gst').dataset.manual)F('gst').value=r2(base*gstRate(t));
+  if(!F('prem').dataset.manual)F('prem').value=r2(base+(num(F('gst').value)||0));
+}
 function subShare(){const s=S.subs.find(x=>x.name.toLowerCase()===F('sub').value.trim().toLowerCase());if(s&&s.share!==null&&C('share').value==='')C('share').value=s.share}
 function locRow(l={}){const d=document.createElement('div');d.className='loc';d.innerHTML=`<label>Address<input class="la"></label><label>Occupancy / what is insured<input class="lo"></label><label>Sum insured (₹)<input class="ls" inputmode="decimal"></label><button type="button" class="ghost lx" aria-label="Remove location">Remove</button>`;d.querySelector('.la').value=l.address||'';d.querySelector('.lo').value=[l.occupancy,l.breakdown].filter(Boolean).join(' — ');d.querySelector('.ls').value=l.sumInsured??'';d.querySelector('.lx').onclick=()=>d.remove();$('#locs').append(d)}
 function payUI(){$('#p_recW').classList.toggle('hide',!/credit/i.test($('#p_mode').value))}
@@ -539,14 +562,19 @@ function fillForm(x={}){
   const t=['Motor','Fire','Health','Marine','Life'].includes(x.policyType)?x.policyType:'Other';
   F('type').value=t;F('insurer').value=x.insurer||'';F('no').value=x.policyNumber||'';F('name').value=x.insuredName||'';F('agent').value=x.agentName||'';
   F('from').value=fmtD(x.periodFrom);F('to').value=fmtD(x.periodTo);
-  F('si').value=x.sumInsured??'';F('net').value=x.netPremium??'';F('prem').value=x.totalPremium??'';F('phone').value=x.phone||'';F('sub').value=x.sub||'';
+  F('si').value=x.sumInsured??'';F('net').value=x.netPremium??'';F('prem').value=x.totalPremium??'';F('gst').value=x.gst??'';F('addp').value=m.addonPremium??'';F('phone').value=x.phone||'';F('sub').value=x.sub||'';
   F('reg').value=m.registrationNo||'';F('model').value=m.makeModel||'';F('yom').value=m.yearOfManufacture??'';F('od').value=m.odPremium??'';F('tp').value=m.tpPremium??'';
   F('addons').value=Array.isArray(m.addOns)?m.addOns.join(', '):(m.addOns||'');
   $('#locs').innerHTML='';(fr.locations||[]).forEach(locRow);
   const c=x.comm||{};C('base').value=c.base??'';C('rate').value=c.rate??'';C('amt').value=c.amt??'';C('share').value=c.share??'';C('pay').value=c.pay??'';C('status').value=c.status==='Paid'?'Paid':'Pending';
   for(const k of ['base','amt','pay'])C(k).dataset.manual=c[k]!=null&&c[k]!==''?'1':'';
   $('#p_mode').value=x.paymode||'';$('#p_ref').value=x.payref||'';$('#p_rec').value=x.recov==='Received'?'Received':'Pending';payUI();
-  showType();subShare();calc();$('#f').classList.remove('hide');
+  {const t2=F('type').value,od=num(F('od').value),ad=num(F('addp').value),tp=num(F('tp').value);
+   const base=t2==='Motor'&&(od!==null||tp!==null||ad!==null)?(od||0)+(ad||0)+(tp||0):num(F('net').value);
+   if(x.gst==null&&x.saved&&base!==null&&num(x.totalPremium)!==null)F('gst').value=r2(num(x.totalPremium)-base);
+   F('gst').dataset.manual=F('gst').value!==''?'1':'';
+   F('prem').dataset.manual=base===null&&F('prem').value!==''?'1':'';}
+  showType();premCalc();subShare();calc();$('#f').classList.remove('hide');
 }
 function readForm(){
   const t=F('type').value,v=id=>F(id).value.trim();
@@ -556,13 +584,13 @@ function readForm(){
   const comm={base:cv('base'),rate:cv('rate'),amt:cv('amt'),share:cv('share'),pay:cv('pay'),status:C('status').value};
   comm.net=comm.amt!==null?r2(comm.amt-(comm.pay||0)):null;
   const paymode=$('#p_mode').value,credit=/credit/i.test(paymode);
-  return {paymode,payref:$('#p_ref').value.trim(),recov:credit?$('#p_rec').value:(paymode?'Received':''),type:t,insurer:v('insurer'),no:v('no'),name:v('name'),agent:v('agent'),from:iso(v('from')),to:iso(v('to')),si:num(v('si')),net:num(v('net')),prem:num(v('prem')),phone:v('phone'),sub:v('sub'),comm,
+  return {paymode,payref:$('#p_ref').value.trim(),recov:credit?$('#p_rec').value:(paymode?'Received':''),type:t,insurer:v('insurer'),no:v('no'),name:v('name'),agent:v('agent'),from:iso(v('from')),to:iso(v('to')),si:num(v('si')),net:num(v('net')),prem:num(v('prem')),gst:num(v('gst')),addp:t==='Motor'?num(v('addp')):null,phone:v('phone'),sub:v('sub'),comm,
     reg:t==='Motor'?v('reg').toUpperCase():'',model:t==='Motor'?v('model'):'',yom:t==='Motor'?(num(v('yom'))??''):'',od:t==='Motor'?num(v('od')):null,tp:t==='Motor'?num(v('tp')):null,addons,locs};
 }
 function dupBlock(d,lead){$('#fmsg').innerHTML=`<div class="msg err">${esc(lead)}: ${esc(d.name)}, ${esc(d.insurer)}, policy no. ${esc(d.no)}${d.to?', expiring '+esc(fmtD(d.to)):''}. Duplicates can't be saved.<div class="acts"><button type="button" class="ghost" data-edit="${d.row}">Open the saved policy</button></div></div>`;$('#fmsg').scrollIntoView({behavior:'smooth',block:'center'})}
 const recvBy=m=>({'Cash from insured':'Cash','Sub-agent paid in cash':'Through sub-agent'})[m]||m;
-function payRow(p,amt,mode,ref,date,note){return [fmtD(date)||dmy(today()),T(p.no),T(p.insurer),fmtD(p.to),T(p.name),T(p.phone),amt,mode,T(ref),T(note),dmy(new Date())]}
-function resetForm(){$('#f').classList.add('hide');$('#f').reset();for(const k of ['base','amt','pay'])C(k).dataset.manual='';$('#locs').innerHTML='';S.file=null;S.editRow=0;S.editOld=null;$('#saveBtn').textContent='Save policy';$('#file').value=''}
+function payRow(p,amt,mode,ref,date,note,acct=''){return [fmtD(date)||dmy(today()),T(p.no),T(p.insurer),fmtD(p.to),T(p.name),T(p.phone),amt,mode,T(acct),T(ref),T(note),dmy(new Date())]}
+function resetForm(){$('#f').classList.add('hide');$('#f').reset();for(const k of ['base','amt','pay'])C(k).dataset.manual='';F('gst').dataset.manual='';F('prem').dataset.manual='';$('#locs').innerHTML='';S.file=null;S.editRow=0;S.editOld=null;$('#saveBtn').textContent='Save policy';$('#file').value=''}
 
 async function onFile(file){
   if(!file)return;
@@ -603,7 +631,7 @@ async function addReminder(p){
 function polRow(p){
   const locTxt=p.locs.map((l,i)=>`${i+1}) ${l.address}${l.occupancy?' — '+l.occupancy:''}${l.sumInsured?' — '+inr(l.sumInsured):''}`).join('\n');
   const c=p.comm;
-  return [dmy(new Date()),p.type,T(p.insurer),T(p.no),T(p.name),T(p.phone),T(p.sub),T(p.agent),fmtD(p.from),fmtD(p.to),p.si??'',p.net??'',p.prem??'',T(p.reg),T(p.model),p.yom??'',T(p.addons.join(', ')),p.od??'',p.tp??'',T(locTxt),c.base??'',c.rate??'',c.amt??'',c.share??'',c.pay??'',c.pay?c.status:'',c.net??'',p.pdf||'',T(p.cal),T(JSON.stringify({locations:p.locs,addOns:p.addons})),p.paymode||'',T(p.payref),p.recov||''];
+  return [dmy(new Date()),p.type,T(p.insurer),T(p.no),T(p.name),T(p.phone),T(p.sub),T(p.agent),fmtD(p.from),fmtD(p.to),p.si??'',p.net??'',p.prem??'',T(p.reg),T(p.model),p.yom??'',T(p.addons.join(', ')),p.od??'',p.tp??'',T(locTxt),c.base??'',c.rate??'',c.amt??'',c.share??'',c.pay??'',c.pay?c.status:'',c.net??'',p.pdf||'',T(p.cal),T(JSON.stringify({locations:p.locs,addOns:p.addons,addonPrem:p.addp,gst:p.gst})),p.paymode||'',T(p.payref),p.recov||''];
 }
 async function upload(file,p){
   const title=`${p.type} - ${p.name||'Insured'} - ${p.no||'policy'}${p.reg?' - '+p.reg:''}.pdf`.replace(/[\\/:*?"<>|]+/g,'-');
@@ -685,7 +713,7 @@ function paint(){
 }
 function credList(){return S.pol.filter(p=>dueFor(p)>0).sort((a,b)=>(pd(a.saved)||pd(a.from)||0)-(pd(b.saved)||pd(b.from)||0))}
 function payList(){const m=$('#payMon').value||'all';return S.pays.filter(x=>m==='all'||(pd(x.date)&&ymd(pd(x.date)).slice(0,7)===m)).sort((a,b)=>(pd(b.date)||0)-(pd(a.date)||0)||b.row-a.row)}
-function credCard(p){const paid=paidFor(p);const kv=[['Policy',`${p.type} · ${p.no}`],['Insurer',p.insurer],['Vehicle',p.reg],['Phone',p.phone],['Sub-agent',p.sub],['Credit type',p.paymode],['Premium',inr(premOf(p))],['Received',paid?inr(paid):''],['Policy start',fmtD(p.from)]].filter(r=>r[1]);
+function credCard(p){const paid=paidFor(p);const kv=[['Policy',`${p.type} · ${p.no}`],['Insurer',p.insurer],['Vehicle',p.reg],['Phone',p.phone],['Sub-agent',p.sub],['Credit type',p.paymode],['Premium incl. GST',inr(premOf(p))],['Received',paid?`${inr(paid)} in ${paysFor(p).length} payment${paysFor(p).length===1?'':'s'}`:''],['Policy start',fmtD(p.from)]].filter(r=>r[1]);
   return `<article class="card"><div class="row sp"><span class="tag w">Due ${esc(inr(dueFor(p)))}</span><span class="tag">${esc(p.type)}</span></div><h3>${esc(p.name)}</h3><dl class="kv">${kv.map(r=>`<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl><div class="acts">${payBtns(p)}</div></article>`}
 function paintPay(){
   const cl=credList(),tot=r2(cl.reduce((a,p)=>a+dueFor(p),0));
@@ -700,7 +728,7 @@ function paintPay(){
   const by={};for(const x of pl)by[x.mode||'Other']=(by[x.mode||'Other']||0)+(x.amt||0);
   $('#payModes').textContent=pl.length?'By mode: '+Object.entries(by).map(([k,v])=>`${k} ${inr(r2(v))}`).join(' · '):'';
   $('#payT').innerHTML=!pl.length?'<tbody><tr><td class="muted">No payments recorded yet. They are added when you save a paid policy or record a credit payment.</td></tr></tbody>':
-    `<thead><tr><th>Date</th><th>Insured</th><th>Policy no</th><th>Received by</th><th>Reference</th><th class="n">Amount</th></tr></thead><tbody>${pl.slice(0,300).map(x=>`<tr><td>${esc(fmtD(x.date))}</td><td>${esc(x.name)}</td><td>${esc(x.no)}</td><td>${esc(x.mode)}</td><td>${esc(x.ref)}</td><td class="n">${esc(inr(x.amt))}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td></td><td></td><td></td><td></td><td class="n">${esc(inr(r2(pl.reduce((a,x)=>a+(x.amt||0),0)))||'₹0')}</td></tr></tfoot>`;
+    `<thead><tr><th>Date</th><th>Insured</th><th>Policy no</th><th>Received by</th><th>Account</th><th>Reference</th><th class="n">Amount</th></tr></thead><tbody>${pl.slice(0,300).map(x=>`<tr><td>${esc(fmtD(x.date))}</td><td>${esc(x.name)}</td><td>${esc(x.no)}</td><td>${esc(x.mode)}</td><td>${esc(x.acct)}</td><td>${esc(x.ref)}</td><td class="n">${esc(inr(x.amt))}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td></td><td></td><td></td><td></td><td></td><td class="n">${esc(inr(r2(pl.reduce((a,x)=>a+(x.amt||0),0)))||'₹0')}</td></tr></tfoot>`;
 }
 function acctRows(){
   const m=$('#mon').value||'all';
@@ -738,7 +766,9 @@ const dz=$('#drop');
 dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('on')});
 dz.addEventListener('dragleave',()=>dz.classList.remove('on'));
 dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('on');onFile(e.dataTransfer.files[0])});
-$('#f_type').addEventListener('change',()=>{showType();calc()});
+$('#f_type').addEventListener('change',()=>{showType();premCalc();calc()});
+for(const id of ['od','addp','tp','net'])F(id).addEventListener('input',()=>{premCalc();calc()});
+for(const id of ['gst','prem'])F(id).addEventListener('input',()=>{F(id).dataset.manual=F(id).value.trim()?'1':'';if(id==='gst')F('prem').dataset.manual='';premCalc()});
 for(const id of ['f_od','f_net','c_rate','c_share'])$('#'+id).addEventListener('input',calc);
 for(const k of ['base','amt','pay'])$('#c_'+k).addEventListener('input',()=>{C(k).dataset.manual=C(k).value.trim()?'1':'';if(k==='base')C('amt').dataset.manual='';if(k!=='pay')C('pay').dataset.manual='';calc()});
 $('#f_sub').addEventListener('change',()=>{subShare();calc()});
@@ -755,7 +785,7 @@ $('#tf').addEventListener('click',e=>{const t=e.target.closest('[data-t]');if(t)
 document.addEventListener('click',async e=>{
   const ed=e.target.closest('[data-edit]'),rm=e.target.closest('[data-rem]');
   if(ed){const p=S.pol.find(x=>x.row==ed.dataset.edit);if(!p)return;resetForm();S.editRow=p.row;S.editOld=p;steps([]);fmsg(`Editing ${p.name}’s policy. The PDF stays as it is.`);
-    fillForm({paymode:p.paymode,payref:p.payref,recov:p.recov,policyType:p.type,insurer:p.insurer,policyNumber:p.no,insuredName:p.name,agentName:p.agent,periodFrom:p.from,periodTo:p.to,sumInsured:num(p.si),netPremium:num(p.net),totalPremium:num(p.prem),phone:p.phone,sub:p.sub,comm:{base:num(p.cbase),rate:num(p.crate),amt:num(p.camt),share:num(p.cshare),pay:num(p.cpay),status:p.cstatus},motor:{registrationNo:p.reg,makeModel:p.model,yearOfManufacture:p.yom,addOns:p.x?.addOns||p.addons,odPremium:num(p.od),tpPremium:num(p.tp)},fire:{locations:p.x?.locations||[]}});
+    fillForm({paymode:p.paymode,payref:p.payref,recov:p.recov,policyType:p.type,insurer:p.insurer,policyNumber:p.no,insuredName:p.name,agentName:p.agent,saved:1,gst:p.x?.gst??null,periodFrom:p.from,periodTo:p.to,sumInsured:num(p.si),netPremium:num(p.net),totalPremium:num(p.prem),phone:p.phone,sub:p.sub,comm:{base:num(p.cbase),rate:num(p.crate),amt:num(p.camt),share:num(p.cshare),pay:num(p.cpay),status:p.cstatus},motor:{addonPremium:p.x?.addonPrem??null,registrationNo:p.reg,makeModel:p.model,yearOfManufacture:p.yom,addOns:p.x?.addOns||p.addons,odPremium:num(p.od),tpPremium:num(p.tp)},fire:{locations:p.x?.locations||[]}});
     $('#saveBtn').textContent='Save changes';$('#add').scrollIntoView({behavior:'smooth'});}
   const pr=e.target.closest('[data-payrec]');
   if(pr){const p=S.pol.find(x=>x.row==pr.dataset.payrec);if(p)openPay(p)}
@@ -771,8 +801,11 @@ document.addEventListener('click',async e=>{
 /* ---------- payment register ---------- */
 function openPay(p){
   S.payFor=p;const due=dueFor(p);
-  $('#pd_info').textContent=`${p.name} · ${p.insurer} · policy no. ${p.no}. Premium ${inr(premOf(p))}, balance due ${inr(due)||'₹0'}.`;
-  $('#pd_amt').value=due||'';$('#pd_ref').value='';$('#pd_date').value=dmy(today());$('#pd_mode').value='Cash';$('#pd_msg').innerHTML='';
+  $('#pd_info').textContent=`${p.name} · ${p.insurer} · policy no. ${p.no}. Premium incl. GST ${inr(premOf(p))}, received ${inr(paidFor(p))||'₹0'}, balance due ${inr(due)||'₹0'}.`;
+  const hist=paysFor(p).sort((a,b)=>(pd(a.date)||0)-(pd(b.date)||0));let run=0;
+  $('#pd_hist').innerHTML=hist.length?`<table style="font-size:14px"><thead><tr><th>Date</th><th>Received by</th><th class="n">Amount</th><th class="n">Balance</th></tr></thead><tbody>${hist.map(x=>{run+=x.amt||0;return `<tr><td>${esc(fmtD(x.date))}</td><td>${esc([x.mode,x.acct].filter(Boolean).join(' · '))}</td><td class="n">${esc(inr(x.amt))}</td><td class="n">${esc(inr(r2(Math.max(0,premOf(p)-run)))||'₹0')}</td></tr>`}).join('')}</tbody></table>`:'<p class="muted">No payment received yet.</p>';
+  $('#acctList').innerHTML=[...new Set(S.pays.map(x=>x.acct).filter(Boolean))].map(a=>`<option value="${esc(a)}">`).join('');
+  $('#pd_amt').value=due||'';$('#pd_ref').value='';$('#pd_acct').value='';$('#pd_date').value=dmy(today());$('#pd_mode').value='Cash';$('#pd_msg').innerHTML='';
   $('#payDlg').showModal();$('#pd_amt').focus();
 }
 $('#pd_cancel').addEventListener('click',()=>$('#payDlg').close());
@@ -782,10 +815,11 @@ $('#payForm').addEventListener('submit',async e=>{
   const bad=t=>{$('#pd_msg').innerHTML=`<div class="msg err">${esc(t)}</div>`};
   if(!amt||amt<=0)return bad('Enter the amount received.');
   if(!d)return bad('Enter the date as dd/mm/yyyy.');
+  if(amt>dueFor(p)+0.5)return bad(`That is more than the balance due (${inr(dueFor(p))}).`);
   const due=dueFor(p),full=amt>=due-0.5;
   S.busy=true;$('#pd_save').disabled=true;$('#pd_save').textContent='Saving…';
   try{
-    await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Payments!A1',values:[payRow(p,amt,$('#pd_mode').value,$('#pd_ref').value.trim(),d,full?'Credit recovered in full':'Part payment against credit')]});
+    await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Payments!A1',values:[payRow(p,amt,$('#pd_mode').value,$('#pd_ref').value.trim(),d,full?'Credit recovered in full':'Part payment against credit',$('#pd_acct').value.trim())]});
     if(full)await call(SHEETS,'update_values',{spreadsheetId:sid(),range:`Policies!AG${p.row}`,values:[['Received']]});
     $('#payDlg').close();await loadData();
     fmsg(`Recorded ${inr(amt)} from ${p.name}.${full?' The credit is fully recovered.':` Still due: ${inr(r2(due-amt))}.`}`,'ok');
@@ -795,7 +829,7 @@ $('#payForm').addEventListener('submit',async e=>{
 $('#payMon').addEventListener('change',paintPay);
 $('#copyPay').addEventListener('click',async e=>{
   const cl=credList(),pl=payList(),lab=$('#payMon').selectedOptions[0]?.textContent||'';
-  const txt=`Pending on credit (as of ${fmtD(today())})\n`+(cl.length?cl.map((p,i)=>`${i+1}. ${p.name} — ${p.phone} — ${p.type} ${p.no} (${p.insurer}) — due ${inr(dueFor(p))}${p.sub?' — '+p.sub:''}`).join('\n'):'Nothing pending')+`\n\nPayments received – ${lab}\n`+(pl.length?pl.map(x=>`${fmtD(x.date)} — ${x.name} — ${x.no} — ${x.mode}${x.ref?' ('+x.ref+')':''} — ${inr(x.amt)}`).join('\n'):'None');
+  const txt=`Pending on credit (as of ${fmtD(today())})\n`+(cl.length?cl.map((p,i)=>`${i+1}. ${p.name} — ${p.phone} — ${p.type} ${p.no} (${p.insurer}) — due ${inr(dueFor(p))}${p.sub?' — '+p.sub:''}`).join('\n'):'Nothing pending')+`\n\nPayments received – ${lab}\n`+(pl.length?pl.map(x=>`${fmtD(x.date)} — ${x.name} — ${x.no} — ${x.mode}${x.acct?' to '+x.acct:''}${x.ref?' ('+x.ref+')':''} — ${inr(x.amt)}`).join('\n'):'None');
   try{await navigator.clipboard.writeText(txt);e.target.textContent='Copied'}catch{e.target.textContent='Copy failed'}setTimeout(()=>e.target.textContent='Copy register',2000);
 });
 
