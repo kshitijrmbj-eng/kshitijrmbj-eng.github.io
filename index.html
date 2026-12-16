@@ -169,7 +169,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
       <label>Sub-agent share (%)<input id="c_share" inputmode="decimal"></label>
       <label>Payout to sub-agent (₹)<input id="c_pay" inputmode="decimal"></label>
       <label>Payout status<select id="c_status"><option>Pending</option><option>Paid</option></select></label>
-    </div><p class="muted" style="margin:8px 0 0" id="c_net">Your net commission: –</p></fieldset>
+    </div><p class="muted" style="margin:8px 0 0" id="c_net">Your net commission: –</p><p class="msg ok hide" id="rateNote" style="margin:8px 0 0"></p></fieldset>
     <fieldset id="fire"><legend>Fire: insured locations</legend>
       <div id="locs"></div>
       <button type="button" class="ghost" id="addLoc">Add location</button>
@@ -554,10 +554,10 @@ function parsePolicy(t){
     if(locs.length===1&&sumInsured)locs[0].sumInsured=sumInsured;
     x.fire={locations:locs};
   }
-  if(type==='Marine')x.endt=endtOf(flat);
+  if(type==='Marine'||type==='Fire')x.endt=endtOf(flat);
   return x;
 }
-// Marine endorsement: endorsement number, effective date, increase in sum insured, additional premium.
+// Marine / fire endorsement: endorsement number, effective date, increase in sum insured, additional premium.
 function endtOf(t){
   let no=grab(t,[/endo?rsement\s*(?:no|number|#|ref(?:erence)?\.?\s*no)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-]*)/i,/\bendt\.?\s*(?:no|number)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-]*)/i]);
   if(!/[1-9]/.test(no))no='';
@@ -618,7 +618,7 @@ function payUI(){$('#p_recW').classList.toggle('hide',!/credit/i.test($('#p_mode
 const isEndt=()=>!S.editRow&&$('#e_on').checked;
 function showType(){
   const t=F('type').value,en=isEndt();
-  $('#endtF').classList.toggle('hide',!!S.editRow||(t!=='Marine'&&!en));
+  $('#endtF').classList.toggle('hide',!!S.editRow||(t!=='Marine'&&t!=='Fire'&&!en));
   $('#endtBox').classList.toggle('hide',!en);$('#e_base').classList.toggle('hide',!en);
   $('#motor').classList.toggle('hide',t!=='Motor'||en);$('#fire').classList.toggle('hide',t!=='Fire'||en);
   $('#pay').classList.toggle('hide',en);$('#comm').classList.toggle('hide',en);$('#premHint').classList.toggle('hide',en);
@@ -643,6 +643,21 @@ function endBase(){
   for(const [k,v] of [['insurer',b.insurer],['name',b.name],['agent',b.agent],['phone',b.phone],['sub',b.sub]])if(!F(k).value.trim()&&v)F(k).value=v;
   el.textContent=`Linked to the base policy: ${b.name}, ${b.insurer}, valid ${fmtD(b.from)} to ${fmtD(b.to)}.`;
   return b;
+}
+// Financial year (April to March) of a date, e.g. 2026 for 01/04/2026 to 31/03/2027.
+const fyOf=d=>{d=pd(d);return d?(d.getMonth()>=3?d.getFullYear():d.getFullYear()-1):null};
+const fyLabel=y=>`${y}-${String(y+1).slice(2)}`;
+// Commission % is the same for one policy type through a financial year: fill it from the latest earlier policy of that type in that year.
+function rateFill(){
+  $('#rateNote').classList.add('hide');
+  if(S.editRow||isEndt())return;
+  const t=F('type').value,y=fyOf(F('from').value)??fyOf(today());
+  const cur=C('rate').value.trim(),a=S.autoRate;
+  if(cur&&cur!==a)return;
+  const prev=S.pol.filter(p=>p.type===t&&num(p.crate)!==null&&(fyOf(p.from)??fyOf(p.saved))===y).sort((a,b)=>b.row-a.row)[0];
+  if(!prev){if(cur&&cur===a){C('rate').value='';C('amt').value='';C('amt').dataset.manual='';C('pay').dataset.manual||(C('pay').value='');S.autoRate=null;calc()}return}
+  const v=String(num(prev.crate));C('rate').value=v;S.autoRate=v;C('amt').dataset.manual='';if(num(C('base').value)===null)C('amt').value='';calc();
+  $('#rateNote').textContent=`Commission ${v}% filled from your earlier ${t.toLowerCase()} policy in financial year ${fyLabel(y)} (no. ${prev.no}). You can change it.`;$('#rateNote').classList.remove('hide');
 }
 // Repeat insured: fill phone and sub-agent from their latest earlier record (still editable).
 function autoFill(){
@@ -677,7 +692,7 @@ function fillForm(x={}){
    if(x.gst==null&&x.saved&&base!==null&&num(x.totalPremium)!==null)F('gst').value=r2(num(x.totalPremium)-base);
    F('gst').dataset.manual=F('gst').value!==''?'1':'';
    F('prem').dataset.manual=base===null&&F('prem').value!==''?'1':'';}
-  showType();premCalc();subShare();calc();autoFill();$('#f').classList.remove('hide');
+  showType();premCalc();subShare();calc();autoFill();rateFill();$('#f').classList.remove('hide');
 }
 function readForm(){
   const t=F('type').value,v=id=>F(id).value.trim();
@@ -693,7 +708,7 @@ function readForm(){
 function dupBlock(d,lead){$('#fmsg').innerHTML=`<div class="msg err">${esc(lead)}: ${esc(d.name)}, ${esc(d.insurer)}, policy no. ${esc(d.no)}${d.to?', expiring '+esc(fmtD(d.to)):''}. Duplicates can't be saved.<div class="acts"><button type="button" class="ghost" data-edit="${d.row}">Open the saved policy</button></div></div>`;$('#fmsg').scrollIntoView({behavior:'smooth',block:'center'})}
 const recvBy=m=>({'Cash from insured':'Cash','Sub-agent paid in cash':'Through sub-agent'})[m]||m;
 function payRow(p,amt,mode,ref,date,note,acct=''){return [fmtD(date)||dmy(today()),T(p.no),T(p.insurer),fmtD(p.to),T(p.name),T(p.phone),amt,mode,T(acct),T(ref),T(note),dmy(new Date())]}
-function resetForm(){$('#f').classList.add('hide');$('#f').reset();S.auto=null;$('#autoNote').classList.add('hide');$('#e_base').textContent='';for(const k of ['base','amt','pay'])C(k).dataset.manual='';F('gst').dataset.manual='';F('prem').dataset.manual='';$('#locs').innerHTML='';S.file=null;S.editRow=0;S.editOld=null;$('#saveBtn').textContent='Save policy';$('#file').value=''}
+function resetForm(){$('#f').classList.add('hide');$('#f').reset();S.auto=null;S.autoRate=null;$('#rateNote').classList.add('hide');$('#autoNote').classList.add('hide');$('#e_base').textContent='';for(const k of ['base','amt','pay'])C(k).dataset.manual='';F('gst').dataset.manual='';F('prem').dataset.manual='';$('#locs').innerHTML='';S.file=null;S.editRow=0;S.editOld=null;$('#saveBtn').textContent='Save policy';$('#file').value=''}
 
 async function onFile(file){
   if(!file)return;
@@ -709,7 +724,7 @@ async function onFile(file){
     const dup=S.pol.find(q=>sameP(q,{no:F('no').value,insurer:F('insurer').value,to:F('to').value}));
     if(dup&&!isEndt())dupBlock(dup,'This policy is already in your register');
     const got=['insurer','policyNumber','insuredName','periodTo'].filter(k=>x&&x[k]).length;
-    step(1,'done',isEndt()?`Found a marine endorsement${x.endt.no?' (no. '+x.endt.no+')':''}. Please check the details.`:got>=3?`Found the details (${F('type').value} policy). Please check them.`:'Found some details; please check and fill in the rest');
+    step(1,'done',isEndt()?`Found a ${F('type').value.toLowerCase()} endorsement${x.endt.no?' (no. '+x.endt.no+')':''}. Please check the details.`:got>=3?`Found the details (${F('type').value} policy). Please check them.`:'Found some details; please check and fill in the rest');
   }catch(e){
     const st=e?.status;
     step(1,'fail','Could not read this PDF automatically. Fill in the details below.');
@@ -892,7 +907,7 @@ function paintSetup(){
   for(const a of ['#folderLink','#sheetLink','#renLink','#payLink'])$(a).classList.toggle('hide',!c);
   const rows=[[c?'g':'y',c?'Google Drive repository registered':'Not set up yet','Folder “Insurance Policy Repository” with the “Policy Register” sheet'],[S.loadErr?'r':c?'g':'',S.loadErr?'Google Sheets: '+S.loadErr:'Google Sheets',c?`${S.pol.length} policies, ${S.subs.length} sub-agents`:''],[S.calState==='ok'?'g':S.calState==='err'?'r':'y','Google Calendar',S.calState==='ok'?'Reminders are being added':S.calState==='err'?S.calErr:'A reminder is added when you save each policy (connect Google Calendar in claude.ai Settings → Connectors if it isn’t yet)']];
   if(!mcp)rows.unshift(['y','Sign in with Google','Tap the button at the top to connect your Drive, Sheets and Calendar.']);
-  rows.push(['g','Endorsements',`${(S.ends||[]).length} saved. Upload a marine endorsement PDF like any policy; it is kept in the Endorsements tab and shown under its base policy.`]);
+  rows.push(['g','Endorsements',`${(S.ends||[]).length} saved. Upload a marine or fire endorsement PDF like any policy; it is kept in the Endorsements tab and shown under its base policy.`]);
   rows.push(['g','PDF reading','Free: text PDFs are read on your phone, scanned PDFs by Google Drive’s free text recognition. Always check before saving.']);
   $('#stat').innerHTML=rows.map(r=>`<div><span class="dot ${r[0]}"></span><b>${esc(r[1])}</b><span class="muted">${esc(r[2])}</span></div>`).join('');
 }
@@ -910,7 +925,9 @@ for(const id of ['f_od','f_net','c_rate','c_share'])$('#'+id).addEventListener('
 for(const k of ['base','amt','pay'])$('#c_'+k).addEventListener('input',()=>{C(k).dataset.manual=C(k).value.trim()?'1':'';if(k==='base')C('amt').dataset.manual='';if(k!=='pay')C('pay').dataset.manual='';calc()});
 $('#f_sub').addEventListener('change',()=>{subShare();calc()});
 $('#f_name').addEventListener('change',autoFill);
-$('#e_on').addEventListener('change',()=>{showType();premCalc();calc()});
+for(const id of ['f_type','f_from'])$('#'+id).addEventListener('change',rateFill);
+$('#c_rate').addEventListener('input',()=>{S.autoRate=null;$('#rateNote').classList.add('hide')});
+$('#e_on').addEventListener('change',()=>{showType();premCalc();calc();rateFill()});
 for(const id of ['f_no','f_agent','f_insurer','e_eff'])$('#'+id).addEventListener('change',()=>{if(isEndt())endBase()});
 $('#mon').addEventListener('change',paintAcct);
 $('#p_mode').addEventListener('change',payUI);
