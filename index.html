@@ -87,10 +87,13 @@ table{border-collapse:collapse;width:100%;margin-top:10px}th,td{text-align:left;
 dialog{border:1.5px solid var(--line);border-radius:16px;background:var(--bg);color:var(--ink);width:min(560px,calc(100vw - 24px));padding:18px}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 dialog h3{font-size:20px;margin-bottom:6px}
+@media(min-width:1500px){.wrap{max-width:1320px}}
+.pc{display:none}@media(pointer:fine){.pc{display:inline}.ph{display:none}}
+#install{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
-<header><div class="wrap"><h1>Policy repository</h1><div class="row"><span id="hstat">Signed out</span><button id="signin" type="button" class="ghost" style="background:#fff;color:#1240e0;border-color:#fff">Sign in with Google</button></div></div></header>
+<header><div class="wrap"><h1>Policy repository</h1><div class="row"><span id="hstat">Signed out</span><button id="install" type="button" class="hide" title="Install as an app on this computer or phone">Install app</button><button id="signin" type="button" class="ghost" style="background:#fff;color:#1240e0;border-color:#fff">Sign in with Google</button></div></div></header>
 <div id="gate" class="band hide"><div class="wrap msg err" id="gateMsg"></div></div>
 
 <section id="alerts" class="band"><div class="wrap">
@@ -110,7 +113,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
   <label id="drop" for="file">
     <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M16 6h22l12 12v40H16z" fill="var(--bg)" stroke="var(--cob)" stroke-width="3"/><path d="M38 6v12h12" fill="none" stroke="var(--cob)" stroke-width="3"/><path d="M33 48V28m-8 8 8-8 8 8" fill="none" stroke="#ff2e7e" stroke-width="3.5" stroke-linecap="round"/></svg>
     <b>Upload policy PDF</b>
-    <span class="muted">Tap to pick from your phone, or drop a file here</span>
+    <span class="muted"><span class="ph">Tap to pick from your phone, or drop a file here</span><span class="pc">Click to pick a file, or drag a PDF here</span></span>
   </label>
   <input type="file" id="file" accept="application/pdf,.pdf">
   <ul id="steps" class="steps"></ul>
@@ -915,6 +918,11 @@ $('#subForm').addEventListener('submit',async e=>{e.preventDefault();const n=$('
 const cache=ls.get('pr_cache2');if(cache){S.pol=cache.pol||[];S.subs=cache.subs||[];S.pays=cache.pays||[];S.gid=cache.gid||{}}
 S.cfg=ls.get('pr_cfg2');paint();
 $('#signin').addEventListener('click',signIn);
+/* Install as an app (Chrome / Edge on a computer, Chrome on a phone) */
+let instEv=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEv=e;$('#install').classList.remove('hide')});
+$('#install').addEventListener('click',async()=>{if(!instEv)return;instEv.prompt();try{await instEv.userChoice}catch{}instEv=null;$('#install').classList.add('hide')});
+addEventListener('appinstalled',()=>{instEv=null;$('#install').classList.add('hide')});
 $('#signout').addEventListener('click',()=>{try{tok&&google.accounts.oauth2.revoke(tok)}catch{}tok=null;mcp=null;paintAuth();paint()});
 try{localStorage.removeItem('pr_key')}catch{}
 paintAuth();
