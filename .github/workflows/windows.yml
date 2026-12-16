@@ -1,0 +1,28 @@
+name: Build Windows app
+on:
+  push:
+    branches: [main]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  exe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build installer
+        working-directory: windows
+        run: makensis -V2 -DVERSION=1.0.${{ github.run_number }} installer.nsi
+      - name: Publish to the "windows" release (keeps the Android APK as the latest release)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          NOTES="Download PolicyRepositorySetup.exe on your Windows PC and run it. If Windows says it protected your PC, click More info, then Run anyway. It adds a Policy repository icon to the desktop and Start menu."
+          if gh release view windows >/dev/null 2>&1; then
+            gh release upload windows windows/PolicyRepositorySetup.exe --clobber
+            gh release edit windows --title "Policy repository for Windows (build ${{ github.run_number }})" --notes "$NOTES" --latest=false
+          else
+            gh release create windows windows/PolicyRepositorySetup.exe --title "Policy repository for Windows (build ${{ github.run_number }})" --notes "$NOTES" --latest=false
+          fi
