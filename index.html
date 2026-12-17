@@ -847,6 +847,8 @@ function card(p,due){
   const wa=waNum(p.phone);
   return `<article class="card"><div class="row sp"><span class="tag">${esc(p.type)}</span>${tag}</div><h3>${esc(p.name)}</h3><dl class="kv">${kv.map(r=>`<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl>${enH}<div class="acts">${wa.length>=12?`<a class="btn" href="https://wa.me/${esc(wa)}?text=${encodeURIComponent(msgFor(p))}" target="_blank" rel="noopener">Renewal reminder</a>`:''}${payBtns(p)}${/^https:\/\//.test(p.pdf)?`<a class="btn ghost" href="${esc(p.pdf)}" target="_blank" rel="noopener">Policy PDF</a>`:''}${!/^Added/.test(p.cal)?`<button class="ghost" data-rem="${p.row}">Add reminder</button>`:''}${num(p.cpay)&&p.cstatus!=='Paid'?`<button class="ghost" data-paid="${p.row}">Mark payout paid</button>`:''}<button class="ghost" data-edit="${p.row}">Edit</button></div></article>`;
 }
+// Newest inception (policy start) date first; policies without a start date go last, ties by newest saved row.
+function byInception(a,b){const x=pd(a.from),y=pd(b.from);return (x&&y?y-x:x?-1:y?1:0)||b.row-a.row}
 function dueList(){return S.pol.filter(p=>{const d=daysTo(p.to);return d!==null&&d>=-30&&pd(p.to)<=addM(today(),1)}).sort((a,b)=>pd(a.to)-pd(b.to))}
 function paint(){
   S.endBy=new Map();for(const e of S.ends||[]){const b=baseFor(e);if(b){if(!S.endBy.has(b.row))S.endBy.set(b.row,[]);S.endBy.get(b.row).push(e)}}
@@ -854,7 +856,7 @@ function paint(){
   $('#dueN').textContent=S.cfg?due.length:'–';
   $('#dueList').innerHTML=!S.cfg?'<p class="muted">Set up your repository to see renewals here.</p>':S.loadErr?`<div class="msg err">${esc(S.loadErr)}</div>`:due.length?due.map(p=>card(p,1)).join(''):'<p class="muted">No policies expire in the next month.</p>';
   const q=$('#q').value.trim().toLowerCase();
-  const list=S.pol.filter(p=>(S.filter==='All'||(S.filter==='Other'?!['Motor','Fire','Health'].includes(p.type):p.type===S.filter))&&(!q||[p.name,p.no,p.reg,p.phone,p.sub,p.insurer,p.agent,p.model,p.ncb!==''&&p.ncb!=null?'ncb '+p.ncb+'%':'',...(S.endBy.get(p.row)||[]).map(e=>e.eno)].join(' ').toLowerCase().includes(q))).sort((a,b)=>(pd(a.to)||0)-(pd(b.to)||0));
+  const list=S.pol.filter(p=>(S.filter==='All'||(S.filter==='Other'?!['Motor','Fire','Health'].includes(p.type):p.type===S.filter))&&(!q||[p.name,p.no,p.reg,p.phone,p.sub,p.insurer,p.agent,p.model,p.ncb!==''&&p.ncb!=null?'ncb '+p.ncb+'%':'',...(S.endBy.get(p.row)||[]).map(e=>e.eno)].join(' ').toLowerCase().includes(q))).sort(byInception);
   $('#polN').textContent=S.pol.length?`(${S.pol.length})`:'';
   $('#polList').innerHTML=!S.cfg?'':list.length?list.slice(0,150).map(p=>card(p)).join('')+(list.length>150?`<p class="muted">Showing the first 150 of ${list.length}. Search to narrow down.</p>`:''):`<p class="muted">${S.pol.length?'No policies match.':'No policies yet. Upload your first policy PDF above.'}</p>`;
   $('#tf').innerHTML=TYPES.map(t=>`<button type="button" class="chip" aria-pressed="${t===S.filter}" data-t="${t}">${t}</button>`).join('');
