@@ -118,6 +118,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
     <span class="muted"><span class="ph">Tap to pick from your phone, or drop a file here</span><span class="pc">Click to pick a file, or drag a PDF here</span></span>
   </label>
   <input type="file" id="file" accept="application/pdf,.pdf">
+  <label class="chk" style="margin-top:10px"><input type="checkbox" id="delPdf"> Delete the PDF from this <span class="ph">phone</span><span class="pc">PC</span> once it is saved in Google Drive</label>
   <ul id="steps" class="steps"></ul>
   <div id="fmsg"></div>
 
@@ -708,13 +709,13 @@ function readForm(){
 function dupBlock(d,lead){$('#fmsg').innerHTML=`<div class="msg err">${esc(lead)}: ${esc(d.name)}, ${esc(d.insurer)}, policy no. ${esc(d.no)}${d.to?', expiring '+esc(fmtD(d.to)):''}. Duplicates can't be saved.<div class="acts"><button type="button" class="ghost" data-edit="${d.row}">Open the saved policy</button></div></div>`;$('#fmsg').scrollIntoView({behavior:'smooth',block:'center'})}
 const recvBy=m=>({'Cash from insured':'Cash','Sub-agent paid in cash':'Through sub-agent'})[m]||m;
 function payRow(p,amt,mode,ref,date,note,acct=''){return [fmtD(date)||dmy(today()),T(p.no),T(p.insurer),fmtD(p.to),T(p.name),T(p.phone),amt,mode,T(acct),T(ref),T(note),dmy(new Date())]}
-function resetForm(){$('#f').classList.add('hide');$('#f').reset();S.auto=null;S.autoRate=null;$('#rateNote').classList.add('hide');$('#autoNote').classList.add('hide');$('#e_base').textContent='';for(const k of ['base','amt','pay'])C(k).dataset.manual='';F('gst').dataset.manual='';F('prem').dataset.manual='';$('#locs').innerHTML='';S.file=null;S.editRow=0;S.editOld=null;$('#saveBtn').textContent='Save policy';$('#file').value=''}
+function resetForm(){$('#f').classList.add('hide');$('#f').reset();S.auto=null;S.autoRate=null;$('#rateNote').classList.add('hide');$('#autoNote').classList.add('hide');$('#e_base').textContent='';for(const k of ['base','amt','pay'])C(k).dataset.manual='';F('gst').dataset.manual='';F('prem').dataset.manual='';$('#locs').innerHTML='';S.file=null;S.fh=null;S.editRow=0;S.editOld=null;$('#saveBtn').textContent='Save policy';$('#file').value=''}
 
-async function onFile(file){
+async function onFile(file,fh){
   if(!file)return;
   if(!/pdf$/i.test(file.type)&&!/\.pdf$/i.test(file.name)){fmsg('Please choose a PDF file.','err');return}
   if(!S.cfg){fmsg('Set up your repository first (button above), then upload the PDF.','err');$('#needSetup').classList.remove('hide');return}
-  resetForm();S.file=file;fmsg('');
+  resetForm();S.file=file;S.fh=fh||null;fmsg('');
   steps([`Read ${file.name}`,'Find the policy details','Check and complete the details below']);
   step(0,'done',`Picked ${file.name} (${Math.round(file.size/1024)} KB)`);
   step(1,'run');
@@ -745,6 +746,32 @@ async function addReminder(p){
   return `Added for ${fmtD(day)}`;
 }
 
+/* ---------- delete the uploaded PDF from the device ---------- */
+// Browsers only let a web app delete a file it was given a handle to (File System Access API:
+// Chrome/Edge on PC, Chrome 132+ on Android). The PDF is deleted only after it is safely in Drive.
+const delOn=()=>$('#delPdf').checked;
+const canPick=()=>typeof window.showOpenFilePicker==='function'&&!S.noPicker;
+async function pickPdf(){
+  let h;
+  try{[h]=await showOpenFilePicker({types:[{description:'PDF',accept:{'application/pdf':['.pdf']}}],multiple:false})}
+  catch(e){if(e?.name!=='AbortError'){S.noPicker=true;fmsg('Tap “Upload policy PDF” again to pick the file.','err')}return}
+  try{await onFile(await h.getFile(),h)}catch(e){fmsg('Could not open that file: '+(e?.message||e),'err')}
+}
+// Ask for permission while the Save tap still counts as a user action (before any waiting).
+function delAsk(){
+  if(!delOn()||!S.fh)return null;
+  try{return S.fh.requestPermission({mode:'readwrite'}).catch(()=>'denied')}catch{return Promise.resolve('denied')}
+}
+async function delPicked(h,permP){
+  if(!delOn())return '';
+  if(!h)return ' Please delete the PDF from this device yourself: this browser does not let the app delete files.';
+  try{
+    if(await permP!=='granted')return ' The PDF was kept on this device because permission to delete it was not given.';
+    if(typeof h.remove!=='function')return ' Please delete the PDF from this device yourself: this browser does not let the app delete files.';
+    await h.remove();return ' The PDF has been deleted from this device.';
+  }catch(e){return ` The PDF could not be deleted from this device (${e?.message||e}); please delete it yourself.`}
+}
+
 /* ---------- save ---------- */
 function polRow(p){
   const locTxt=p.locs.map((l,i)=>`${i+1}) ${l.address}${l.occupancy?' — '+l.occupancy:''}${l.sumInsured?' — '+inr(l.sumInsured):''}`).join('\n');
@@ -766,6 +793,7 @@ async function save(ev){
   if(!p.sub){fmsg('Please enter the sub-agent name.','err');F('sub').focus();return}
   if(!p.paymode){fmsg('Please choose how the premium was paid.','err');$('#p_mode').focus();return}
   if(!p.no){fmsg('Please enter the policy number.','err');F('no').focus();return}
+  const fh=S.editRow?null:S.fh,permP=S.editRow?null:delAsk();
   S.busy=true;$('#saveBtn').disabled=true;fmsg('');
   // Block duplicates: check what is loaded, then the live sheet (another phone may have added it).
   let dup=S.pol.find(x=>x.row!==S.editRow&&sameP(x,p));
@@ -792,7 +820,8 @@ async function save(ev){
       if(paidNow){step(i,'run');try{await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Payments!A1',values:[payRow(p,p.prem??p.net,recvBy(p.paymode),p.payref,today(),'Full premium, recorded with the policy')]});step(i,'done','Payment recorded')}catch(e){step(i,'fail','Payment register: '+errText(e,SHEETS))}i++}
     }
     if(newSub){step(i,'run');await call(SHEETS,'append_values',{spreadsheetId:sid(),range:"'Sub-agents'!A1",values:[[T(p.sub),p.comm.share??'',dmy(new Date())]]});S.subs.push({name:p.sub,share:p.comm.share});step(i,'done')}
-    fmsg(`${edit?'Updated':'Saved'} ${p.name}’s ${p.type.toLowerCase()} policy. Expires ${fmtD(p.to)}.`,'ok');
+    const delMsg=edit?'':await delPicked(fh,permP);
+    fmsg(`${edit?'Updated':'Saved'} ${p.name}’s ${p.type.toLowerCase()} policy. Expires ${fmtD(p.to)}.${delMsg}`,'ok');
     resetForm();await loadData();
   }catch(e){
     const li=[...document.querySelectorAll('#steps li')].find(l=>l.className==='run');if(li)li.className='fail';
@@ -807,6 +836,7 @@ async function saveEndt(){
   if(!p.no){fmsg('Please enter the policy number (the same as on the base policy).','err');F('no').focus();return}
   if(!e.eno){fmsg('Please enter the endorsement number.','err');$('#e_no').focus();return}
   if(!e.eff){fmsg('Please enter the effective date of the endorsement as dd/mm/yyyy.','err');$('#e_eff').focus();return}
+  const fh=S.file?S.fh:null,permP=S.file?delAsk():null;
   S.busy=true;$('#saveBtn').disabled=true;fmsg('');
   const same=x=>nk(x.no)===nk(p.no)&&nk(x.eno)===nk(e.eno);
   let dup=S.ends.find(same);
@@ -819,7 +849,8 @@ async function saveEndt(){
     if(S.gid.Endorsements===undefined){try{S.gid.Endorsements=await addEndTab(sid())}catch{}}
     await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Endorsements!A1',values:[[dmy(new Date()),T(p.no),T(p.insurer),T(p.name),T(p.agent),T(e.eno),fmtD(e.eff),e.inc??'',e.prem??'',p.type,T(p.phone),T(p.sub),pdf]]});
     step(1,'done','Saved to the Endorsements tab');
-    fmsg(`Saved endorsement no. ${e.eno} (effective ${fmtD(e.eff)}${e.inc?', sum insured up by '+inr(e.inc):''}) for policy no. ${p.no}.${base?' It shows under the base policy below.':' It will show under the base policy once that policy is added.'}`,'ok');
+    const delMsg=S.file?await delPicked(fh,permP):'';
+    fmsg(`Saved endorsement no. ${e.eno} (effective ${fmtD(e.eff)}${e.inc?', sum insured up by '+inr(e.inc):''}) for policy no. ${p.no}.${base?' It shows under the base policy below.':' It will show under the base policy once that policy is added.'}${delMsg}`,'ok');
     resetForm();await loadData();
   }catch(err){
     const li=[...document.querySelectorAll('#steps li')].find(l=>l.className==='run');if(li)li.className='fail';
@@ -919,7 +950,15 @@ $('#file').addEventListener('change',e=>onFile(e.target.files[0]));
 const dz=$('#drop');
 dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('on')});
 dz.addEventListener('dragleave',()=>dz.classList.remove('on'));
-dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('on');onFile(e.dataTransfer.files[0])});
+dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('on');
+  const f=e.dataTransfer.files[0],it=e.dataTransfer.items?.[0];
+  let hp=null;try{hp=it?.getAsFileSystemHandle?.()||null}catch{}
+  if(!hp)return onFile(f);
+  hp.then(h=>onFile(f,h?.kind==='file'?h:null),()=>onFile(f));
+});
+dz.addEventListener('click',e=>{if(canPick()){e.preventDefault();pickPdf()}});
+$('#delPdf').checked=ls.get('pr_delpdf')!==false;
+$('#delPdf').addEventListener('change',e=>ls.set('pr_delpdf',e.target.checked));
 $('#f_type').addEventListener('change',()=>{showType();premCalc();calc()});
 for(const id of ['od','addp','tp','net'])F(id).addEventListener('input',()=>{premCalc();calc()});
 for(const id of ['gst','prem'])F(id).addEventListener('input',()=>{F(id).dataset.manual=F(id).value.trim()?'1':'';if(id==='gst')F('prem').dataset.manual='';premCalc()});
