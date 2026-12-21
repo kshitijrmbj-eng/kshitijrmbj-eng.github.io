@@ -109,7 +109,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
 <section id="add" class="band"><div class="wrap">
   <h2>Add a policy</h2>
   <div id="needSetup" class="msg hide">
-    <p style="margin-top:0"><b>First use:</b> register your repository. This creates a folder called <b>Insurance Policy Repository</b> in your Google Drive with a <b>Policy Register</b> sheet inside it (tabs for policies, renewals, fire locations, sub-agents, sub-agent accounts, payments and endorsements). If they already exist they are reused.</p>
+    <p style="margin-top:0"><b>First use:</b> register your repository. This creates a folder called <b>Insurance Policy Repository</b> in your Google Drive with a <b>Policy Register</b> sheet inside it (tabs for policies, renewals, fire locations, sub-agents, sub-agent accounts, payments, endorsements and broker codes). If they already exist they are reused.</p>
     <button id="setupBtn" type="button">Set up in my Google Drive</button>
   </div>
   <label id="drop" for="file">
@@ -147,7 +147,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
     <fieldset><legend>From you</legend><div class="grid">
       <label>Insured phone number<input id="f_phone" type="tel" inputmode="tel" required placeholder="10-digit mobile"></label>
       <label>Sub-agent<input id="f_sub" list="subList" required placeholder="Pick or type a new name"></label>
-    </div><datalist id="subList"></datalist><datalist id="agentList"></datalist><p class="msg ok hide" id="autoNote" style="margin:8px 0 0"></p><p class="muted" style="margin:8px 0 0">A new sub-agent name and their share % are remembered for next time. For an insured already in your register, the phone number, sub-agent and agent / broker are filled in from their earlier policy. Agent / broker names you have used before can be picked from a list, so the same name is saved the same way every time.</p></fieldset>
+    </div><datalist id="subList"></datalist><datalist id="agentList"></datalist><p class="msg ok hide" id="autoNote" style="margin:8px 0 0"></p><p class="muted" style="margin:8px 0 0">A new sub-agent name and their share % are remembered for next time. For an insured already in your register, the phone number, sub-agent and agent / broker are filled in from their earlier policy. Agent / broker names you have used before can be picked from a list. Each broker’s code is kept per insurance company in the <b>Brokers</b> tab, so typing just the name or just the code fills in the other.</p></fieldset>
     <fieldset id="motor"><legend>Motor details</legend><div class="grid">
       <label>Registration number<input id="f_reg"></label>
       <label>Make / model<input id="f_model"></label>
@@ -243,10 +243,11 @@ const COLS=['Saved on','Policy type','Insurance company','Policy number','Insure
 const LOCCOLS=['Policy number','Insured name','Location no','Address','Occupancy / description','Sum insured','Saved on'];
 const SUBCOLS=['Sub-agent','Default share %','Added on'];
 const PAYCOLS=['Payment date','Policy number','Insurance company','Policy expiry','Insured name','Insured phone','Amount (₹)','Received by','Received in account','Reference','Note','Recorded on'];
+const BRKCOLS=['Broker / agent name','Insurance company','Broker / agent code','Added on'];
 const ENDCOLS=['Saved on','Policy number','Insurance company','Insured name','Broker / agent','Endorsement number','Effective date','Amount increase in sum insured (₹)','Additional premium (₹)','Policy type','Insured phone','Sub-agent','Endorsement PDF'];
 const TYPES=['All','Motor','Fire','Health','Other'];
 let mcp=null,tok=null,tokExp=0,tokClient=null,who='';
-const S={cfg:null,pol:[],subs:[],file:null,editRow:0,editOld:null,busy:false,filter:'All',pays:[],ends:[],endBy:new Map(),gid:{}};
+const S={cfg:null,pol:[],subs:[],file:null,editRow:0,editOld:null,busy:false,filter:'All',pays:[],ends:[],brk:[],endBy:new Map(),gid:{}};
 const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 
 /* ---------- helpers ---------- */
@@ -384,6 +385,7 @@ async function initBook(id){
     `=IFERROR(QUERY(Policies!A:AG,"select G, sum(M) where G is not null and AE contains 'credit' and AG = 'Pending' group by G order by G label G 'Sub-agent (credit)', sum(M) 'Premium on credit pending'",1),"No premium pending on credit")`]]});
   await addPaymentsTab(id);
   await addEndTab(id);
+  await addBrkTab(id);
 }
 async function addTab(id,title,cols,dateCols){
   const r=await call(SHEETS,'update_spreadsheet',{spreadsheetId:id,requests:[{addSheet:{properties:{title,gridProperties:{frozenRowCount:1}}}}]});
@@ -396,6 +398,7 @@ async function addTab(id,title,cols,dateCols){
 }
 const addPaymentsTab=id=>addTab(id,'Payments',PAYCOLS,[0,3,11]);
 const addEndTab=id=>addTab(id,'Endorsements',ENDCOLS,[0,6]);
+const addBrkTab=id=>addTab(id,'Brokers',BRKCOLS,[3]);
 async function setup(){
   if(S.busy)return;S.busy=true;$('#setupBtn').disabled=true;
   steps(['Look for an existing repository in Google Drive','Create the folder','Create the Policy Register sheet','Load your policies']);
@@ -427,7 +430,9 @@ async function loadData(){
     const [p,s,meta]=await Promise.all([call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Policies!A1:AH'}),call(SHEETS,'get_values',{spreadsheetId:sid(),range:"'Sub-agents'!A2:C"}),call(SHEETS,'get_meta',{spreadsheetId:sid()}).catch(()=>null)]);
     if(meta){S.gid={};for(const x of meta.sheets||[])S.gid[x.properties.title]=x.properties.sheetId;
       if(S.gid.Payments===undefined){try{S.gid.Payments=await addPaymentsTab(sid())}catch{}}
-      if(S.gid.Endorsements===undefined){try{S.gid.Endorsements=await addEndTab(sid())}catch{}}}
+      if(S.gid.Endorsements===undefined){try{S.gid.Endorsements=await addEndTab(sid())}catch{}}
+      if(S.gid.Brokers===undefined){try{S.gid.Brokers=await addBrkTab(sid())}catch{}}}
+    try{S.brk=(dig(await call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Brokers!A2:C'}),'values')||[]).map(r=>({name:String(r[0]||'').trim(),insurer:String(r[1]||'').trim(),code:String(r[2]||'').trim()})).filter(x=>x.code)}catch{S.brk=S.brk||[]}
     try{S.ends=(dig(await call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Endorsements!A2:M'}),'values')||[]).map((r,i)=>({row:i+2,saved:r[0]||'',no:r[1]||'',insurer:r[2]||'',name:r[3]||'',agent:r[4]||'',eno:r[5]||'',eff:r[6]||'',inc:num(r[7]),prem:num(r[8]),type:r[9]||'',phone:r[10]||'',sub:r[11]||'',pdf:r[12]||''})).filter(x=>x.no||x.eno)}catch{S.ends=S.ends||[]}
     try{S.pays=(dig(await call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Payments!A2:L'}),'values')||[]).map((r,i)=>({row:i+2,date:r[0]||'',no:r[1]||'',insurer:r[2]||'',to:r[3]||'',name:r[4]||'',phone:r[5]||'',amt:num(r[6]),mode:r[7]||'',acct:r[8]||'',ref:r[9]||'',note:r[10]||''})).filter(x=>x.amt||x.no)}catch{S.pays=[]}
     const rows=dig(p,'values')||[];
@@ -436,7 +441,7 @@ async function loadData(){
     if(rows[0]&&rows[0][20]!==COLS[20]){S.cfg=null;ls.set('pr_cfg2',null);S.pol=[];S.subs=[];$('#hstat').textContent='Please set up the new register';paint();return}
     S.pol=rows.slice(1).map((r,i)=>rowToPol(r,i+2)).filter(x=>x.no||x.name);
     const seen=new Set();S.subs=(dig(s,'values')||[]).map(r=>({name:String(r[0]||'').trim(),share:num(r[1])})).filter(x=>x.name&&!seen.has(x.name.toLowerCase())&&seen.add(x.name.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));
-    ls.set('pr_cache2',{pol:S.pol,subs:S.subs,pays:S.pays,ends:S.ends,gid:S.gid,at:Date.now()});
+    ls.set('pr_cache2',{pol:S.pol,subs:S.subs,pays:S.pays,ends:S.ends,brk:S.brk,gid:S.gid,at:Date.now()});
     S.loadErr='';$('#hstat').textContent=`${S.pol.length} policies · synced ${new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})}`;
   }catch(e){S.loadErr=errText(e,'Google Sheets');$('#hstat').textContent='Could not reach Google Sheets';}
   paint();
@@ -662,10 +667,29 @@ function rateFill(){
 }
 // Agent / broker names used before, newest first, one spelling per name.
 function agentNames(){const seen=new Set(),out=[];for(const p of [...[...S.pol].sort((a,b)=>b.row-a.row),...[...(S.ends||[])].sort((a,b)=>b.row-a.row)]){const v=String(p.agent||'').trim(),k=v.toLowerCase().replace(/\s+/g,' ');if(v&&!seen.has(k)){seen.add(k);out.push(v)}}return out}
-// A name typed or read without its code: use the full saved spelling of the same agent / broker, if there is exactly one.
-function agentExpand(){const f=F('agent'),v=f.value.trim();if(!v||/\d/.test(v))return '';const k=bkKey(v);if(!k)return '';
-  const m=[...new Map([...S.pol].sort((a,b)=>a.row-b.row).filter(p=>p.agent&&bkKey(p.agent)===k).map(p=>[String(p.agent).trim().toLowerCase().replace(/\s+/g,' '),String(p.agent).trim()])).values()];
-  if(m.length!==1||m[0].toLowerCase()===v.toLowerCase())return '';f.value=m[0];return m[0]}
+// Broker / agent codes: one broker has a different code with each insurance company.
+// "Name / CODE", "Name (IMD CODE)" or just "CODE" -> {name, code}.
+function splitAgent(v){v=String(v||'').trim();if(!v)return{name:'',code:''};
+  const only=v.match(/^(?:(?:imd|agent|broker|posp|intermediary)\s*(?:code)?|code)?\s*[:\-]?\s*([A-Za-z0-9\-]*\d[A-Za-z0-9\-]{3,})$/i);if(only&&/\d/.test(only[1]))return{name:'',code:only[1]};
+  const m=v.match(/^(.*?)\s*(?:\/|\(|-\s)\s*(?:(?:imd|agent|broker|code|posp|intermediary)\s*(?:code)?\s*[:\-]?\s*)?([A-Za-z0-9\-]*\d[A-Za-z0-9\-]{2,})\s*\)?\s*$/i);
+  return m&&m[1].trim()?{name:m[1].trim(),code:m[2]}:{name:v,code:''}}
+const joinAgent=(n,c)=>n&&c?`${n} / ${c}`:n||c;
+const sameIns=(a,b)=>{const x=insKey(a),y=insKey(b);return !x||!y||x===y};
+// Every known name + insurer + code: the Brokers tab first, then what is on saved policies and endorsements.
+function brokerBook(){const out=[...S.brk];for(const p of [...[...S.pol].sort((a,b)=>b.row-a.row),...(S.ends||[])]){const a=splitAgent(p.agent);if(a.name&&a.code&&p.insurer)out.push({name:a.name,insurer:p.insurer,code:a.code})}return out}
+// Link name and code through the saved broker codes for this insurance company. Returns the new value, or ''.
+function agentLink(){const f=F('agent'),v=f.value.trim(),ins=F('insurer').value.trim();const a=splitAgent(v);if(!a.name&&!a.code)return '';
+  const book=brokerBook();let hit=null;
+  if(a.code){const c=book.filter(b=>nk(b.code)===nk(a.code));hit=c.find(b=>ins&&insKey(b.insurer)===insKey(ins))||(c.every(b=>bkKey(b.name)===bkKey(c[0]?.name))?c[0]:null);
+    if(hit&&a.name&&bkKey(a.name)!==bkKey(hit.name))hit=null}
+  else{const k=bkKey(a.name);const c=book.filter(b=>bkKey(b.name)===k&&sameIns(b.insurer,ins));const codes=new Set(c.map(b=>nk(b.code)));if(k&&(ins||codes.size===1)&&codes.size===1)hit=c[0]}
+  if(!hit)return '';const nv=joinAgent(hit.name,a.code||hit.code);if(nv===v)return '';f.value=nv;return nv}
+// Save a new name + code for this insurance company in the Brokers tab.
+async function rememberBroker(p){const a=splitAgent(p.agent);if(!a.name||!a.code||!p.insurer)return false;
+  if(S.brk.some(b=>nk(b.code)===nk(a.code)&&bkKey(b.name)===bkKey(a.name)&&insKey(b.insurer)===insKey(p.insurer)))return false;
+  try{if(S.gid.Brokers===undefined)S.gid.Brokers=await addBrkTab(sid())}catch{}
+  await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Brokers!A1',values:[[T(a.name),T(p.insurer),T(a.code),dmy(new Date())]]});
+  S.brk.push({name:a.name,insurer:p.insurer,code:a.code});return true}
 // Repeat insured: fill phone, sub-agent and agent / broker from their latest earlier record (still editable).
 function autoFill(){
   $('#autoNote').classList.add('hide');
@@ -681,10 +705,10 @@ function autoFill(){
   if(!ag&&a.agent&&F('agent').value===a.agent){F('agent').value='';a.agent=''}
   if(ag&&(!F('agent').value.trim()||F('agent').value===a.agent)){F('agent').value=ag.agent;a.agent=ag.agent;did.push('agent / broker');from??=ag}
   S.auto=a;
-  const ex=agentExpand();
+  const ex=agentLink();
   const msg=[];
   if(did.length)msg.push(`${mine[0].name} is already in your register. Filled the ${did.length>1?did.slice(0,-1).join(', ')+' and '+did.at(-1):did[0]} from the earlier policy (no. ${from.no}).`);
-  if(ex)msg.push(`Agent / broker set to “${ex}”, as saved on your earlier policies.`);
+  if(ex)msg.push(`Agent / broker set to “${ex}” from your saved broker codes for this insurance company.`);
   if(msg.length){$('#autoNote').textContent=msg.join(' ')+' You can change them.';$('#autoNote').classList.remove('hide')}
 }
 function fillForm(x={}){
@@ -816,6 +840,7 @@ async function save(ev){
   if(!edit&&p.type==='Fire'&&p.locs.length)st.push('Save fire locations');
   const paidNow=!edit&&!/credit/i.test(p.paymode)&&(p.prem??p.net);if(paidNow)st.push('Record the payment in the Payment register');
   const newSub=!S.subs.some(s=>s.name.toLowerCase()===p.sub.toLowerCase());if(newSub)st.push(`Remember sub-agent ${p.sub}`);
+  const ba=splitAgent(p.agent),newBrk=ba.name&&ba.code&&p.insurer&&!S.brk.some(b=>nk(b.code)===nk(ba.code)&&bkKey(b.name)===bkKey(ba.name)&&insKey(b.insurer)===insKey(p.insurer));if(newBrk)st.push(`Remember broker code ${ba.code} for ${ba.name} with ${p.insurer}`);
   steps(st);let i=0;
   try{
     if(edit){
@@ -831,7 +856,8 @@ async function save(ev){
       if(p.type==='Fire'&&p.locs.length){step(i,'run');await call(SHEETS,'append_values',{spreadsheetId:sid(),range:"'Fire locations'!A1",values:p.locs.map((l,k)=>[T(p.no),T(p.name),k+1,T(l.address),T(l.occupancy),l.sumInsured??'',dmy(new Date())])});step(i,'done');i++}
       if(paidNow){step(i,'run');try{await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Payments!A1',values:[payRow(p,p.prem??p.net,recvBy(p.paymode),p.payref,today(),'Full premium, recorded with the policy')]});step(i,'done','Payment recorded')}catch(e){step(i,'fail','Payment register: '+errText(e,SHEETS))}i++}
     }
-    if(newSub){step(i,'run');await call(SHEETS,'append_values',{spreadsheetId:sid(),range:"'Sub-agents'!A1",values:[[T(p.sub),p.comm.share??'',dmy(new Date())]]});S.subs.push({name:p.sub,share:p.comm.share});step(i,'done')}
+    if(newSub){step(i,'run');await call(SHEETS,'append_values',{spreadsheetId:sid(),range:"'Sub-agents'!A1",values:[[T(p.sub),p.comm.share??'',dmy(new Date())]]});S.subs.push({name:p.sub,share:p.comm.share});step(i,'done');i++}
+    if(newBrk){step(i,'run');try{await rememberBroker(p);step(i,'done','Saved in the Brokers tab')}catch(e){step(i,'fail','Brokers tab: '+errText(e,SHEETS))}i++}
     const delMsg=edit?'':await delPicked(fh,permP);
     fmsg(`${edit?'Updated':'Saved'} ${p.name}’s ${p.type.toLowerCase()} policy. Expires ${fmtD(p.to)}.${delMsg}`,'ok');
     resetForm();await loadData();
@@ -861,6 +887,7 @@ async function saveEndt(){
     if(S.gid.Endorsements===undefined){try{S.gid.Endorsements=await addEndTab(sid())}catch{}}
     await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Endorsements!A1',values:[[dmy(new Date()),T(p.no),T(p.insurer),T(p.name),T(p.agent),T(e.eno),fmtD(e.eff),e.inc??'',e.prem??'',p.type,T(p.phone),T(p.sub),pdf]]});
     step(1,'done','Saved to the Endorsements tab');
+    try{await rememberBroker(p)}catch{}
     const delMsg=S.file?await delPicked(fh,permP):'';
     fmsg(`Saved endorsement no. ${e.eno} (effective ${fmtD(e.eff)}${e.inc?', sum insured up by '+inr(e.inc):''}) for policy no. ${p.no}.${base?' It shows under the base policy below.':' It will show under the base policy once that policy is added.'}${delMsg}`,'ok');
     resetForm();await loadData();
@@ -979,7 +1006,7 @@ for(const id of ['f_od','f_net','c_rate','c_share'])$('#'+id).addEventListener('
 for(const k of ['base','amt','pay'])$('#c_'+k).addEventListener('input',()=>{C(k).dataset.manual=C(k).value.trim()?'1':'';if(k==='base')C('amt').dataset.manual='';if(k!=='pay')C('pay').dataset.manual='';calc()});
 $('#f_sub').addEventListener('change',()=>{subShare();calc()});
 $('#f_name').addEventListener('change',autoFill);
-$('#f_agent').addEventListener('change',()=>{if(!S.editRow&&agentExpand()){$('#autoNote').textContent=`Agent / broker set to “${F('agent').value}”, as saved on your earlier policies. You can change it.`;$('#autoNote').classList.remove('hide')}});
+for(const id of ['f_agent','f_insurer'])$('#'+id).addEventListener('change',()=>{if(!S.editRow&&agentLink()){$('#autoNote').textContent=`Agent / broker set to “${F('agent').value}” from your saved broker codes for this insurance company. You can change it.`;$('#autoNote').classList.remove('hide')}});
 for(const id of ['f_type','f_from'])$('#'+id).addEventListener('change',rateFill);
 $('#c_rate').addEventListener('input',()=>{S.autoRate=null;$('#rateNote').classList.add('hide')});
 $('#e_on').addEventListener('change',()=>{showType();premCalc();calc();rateFill()});
@@ -1107,7 +1134,7 @@ $('#subForm').addEventListener('submit',async e=>{e.preventDefault();const n=$('
   try{await call(SHEETS,'append_values',{spreadsheetId:sid(),range:"'Sub-agents'!A1",values:[[T(n),sh??'',dmy(new Date())]]});S.subs.push({name:n,share:sh});S.subs.sort((a,b)=>a.name.localeCompare(b.name));$('#subShare').value='';$('#subNew').value='';paint()}catch(err){alertMsg(errText(err,SHEETS))}});
 
 /* ---------- boot ---------- */
-const cache=ls.get('pr_cache2');if(cache){S.pol=cache.pol||[];S.subs=cache.subs||[];S.pays=cache.pays||[];S.ends=cache.ends||[];S.gid=cache.gid||{}}
+const cache=ls.get('pr_cache2');if(cache){S.pol=cache.pol||[];S.subs=cache.subs||[];S.pays=cache.pays||[];S.ends=cache.ends||[];S.brk=cache.brk||[];S.gid=cache.gid||{}}
 S.cfg=ls.get('pr_cfg2');paint();
 $('#signin').addEventListener('click',signIn);
 /* Install as an app (Chrome / Edge on a computer, Chrome on a phone) */
