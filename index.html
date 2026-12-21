@@ -128,7 +128,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
       <label>Insurance company<input id="f_insurer" required></label>
       <label>Policy number<input id="f_no" required></label>
       <label>Insured name<input id="f_name" required></label>
-      <label>Agent (as per policy)<input id="f_agent"></label>
+      <label>Agent / broker (as per policy)<input id="f_agent" list="agentList" placeholder="Pick or type"></label>
       <label>Period from<input id="f_from" inputmode="numeric" placeholder="dd/mm/yyyy"></label>
       <label>Period to (expiry)<input id="f_to" inputmode="numeric" placeholder="dd/mm/yyyy" required></label>
       <label>Sum insured / IDV (₹)<input id="f_si" inputmode="decimal"></label>
@@ -147,7 +147,7 @@ dialog h3{font-size:20px;margin-bottom:6px}
     <fieldset><legend>From you</legend><div class="grid">
       <label>Insured phone number<input id="f_phone" type="tel" inputmode="tel" required placeholder="10-digit mobile"></label>
       <label>Sub-agent<input id="f_sub" list="subList" required placeholder="Pick or type a new name"></label>
-    </div><datalist id="subList"></datalist><p class="msg ok hide" id="autoNote" style="margin:8px 0 0"></p><p class="muted" style="margin:8px 0 0">A new sub-agent name and their share % are remembered for next time. For an insured already in your register, the phone number and sub-agent are filled in from their earlier policy.</p></fieldset>
+    </div><datalist id="subList"></datalist><datalist id="agentList"></datalist><p class="msg ok hide" id="autoNote" style="margin:8px 0 0"></p><p class="muted" style="margin:8px 0 0">A new sub-agent name and their share % are remembered for next time. For an insured already in your register, the phone number, sub-agent and agent / broker are filled in from their earlier policy. Agent / broker names you have used before can be picked from a list, so the same name is saved the same way every time.</p></fieldset>
     <fieldset id="motor"><legend>Motor details</legend><div class="grid">
       <label>Registration number<input id="f_reg"></label>
       <label>Make / model<input id="f_model"></label>
@@ -660,20 +660,32 @@ function rateFill(){
   const v=String(num(prev.crate));C('rate').value=v;S.autoRate=v;C('amt').dataset.manual='';if(num(C('base').value)===null)C('amt').value='';calc();
   $('#rateNote').textContent=`Commission ${v}% filled from your earlier ${t.toLowerCase()} policy in financial year ${fyLabel(y)} (no. ${prev.no}). You can change it.`;$('#rateNote').classList.remove('hide');
 }
-// Repeat insured: fill phone and sub-agent from their latest earlier record (still editable).
+// Agent / broker names used before, newest first, one spelling per name.
+function agentNames(){const seen=new Set(),out=[];for(const p of [...[...S.pol].sort((a,b)=>b.row-a.row),...[...(S.ends||[])].sort((a,b)=>b.row-a.row)]){const v=String(p.agent||'').trim(),k=v.toLowerCase().replace(/\s+/g,' ');if(v&&!seen.has(k)){seen.add(k);out.push(v)}}return out}
+// A name typed or read without its code: use the full saved spelling of the same agent / broker, if there is exactly one.
+function agentExpand(){const f=F('agent'),v=f.value.trim();if(!v||/\d/.test(v))return '';const k=bkKey(v);if(!k)return '';
+  const m=[...new Map([...S.pol].sort((a,b)=>a.row-b.row).filter(p=>p.agent&&bkKey(p.agent)===k).map(p=>[String(p.agent).trim().toLowerCase().replace(/\s+/g,' '),String(p.agent).trim()])).values()];
+  if(m.length!==1||m[0].toLowerCase()===v.toLowerCase())return '';f.value=m[0];return m[0]}
+// Repeat insured: fill phone, sub-agent and agent / broker from their latest earlier record (still editable).
 function autoFill(){
   $('#autoNote').classList.add('hide');
   if(S.editRow)return;
   const k=nameKey(F('name').value);
   const mine=!k?[]:S.pol.filter(p=>nameKey(p.name)===k).sort((a,b)=>b.row-a.row);
-  const ph=mine.find(p=>digits(p.phone).length>=10),sb=mine.find(p=>String(p.sub).trim());
+  const ph=mine.find(p=>digits(p.phone).length>=10),sb=mine.find(p=>String(p.sub).trim()),ag=mine.find(p=>String(p.agent).trim());
   const a=S.auto||{},did=[];let from=null;
   if(!ph&&a.phone&&F('phone').value===a.phone){F('phone').value='';a.phone=''}
   if(!sb&&a.sub&&F('sub').value===a.sub){F('sub').value='';a.sub=''}
   if(ph&&(!F('phone').value.trim()||F('phone').value===a.phone)){F('phone').value=ph.phone;a.phone=ph.phone;did.push('phone number');from=ph}
   if(sb&&(!F('sub').value.trim()||F('sub').value===a.sub)){F('sub').value=sb.sub;a.sub=sb.sub;did.push('sub-agent');from??=sb;C('share').value='';subShare();calc()}
+  if(!ag&&a.agent&&F('agent').value===a.agent){F('agent').value='';a.agent=''}
+  if(ag&&(!F('agent').value.trim()||F('agent').value===a.agent)){F('agent').value=ag.agent;a.agent=ag.agent;did.push('agent / broker');from??=ag}
   S.auto=a;
-  if(did.length){$('#autoNote').textContent=`${mine[0].name} is already in your register. Filled the ${did.join(' and ')} from the earlier policy (no. ${from.no}). You can change them.`;$('#autoNote').classList.remove('hide')}
+  const ex=agentExpand();
+  const msg=[];
+  if(did.length)msg.push(`${mine[0].name} is already in your register. Filled the ${did.length>1?did.slice(0,-1).join(', ')+' and '+did.at(-1):did[0]} from the earlier policy (no. ${from.no}).`);
+  if(ex)msg.push(`Agent / broker set to “${ex}”, as saved on your earlier policies.`);
+  if(msg.length){$('#autoNote').textContent=msg.join(' ')+' You can change them.';$('#autoNote').classList.remove('hide')}
 }
 function fillForm(x={}){
   const m=x.motor||{},fr=x.fire||{};
@@ -891,6 +903,7 @@ function paint(){
   $('#polN').textContent=S.pol.length?`(${S.pol.length})`:'';
   $('#polList').innerHTML=!S.cfg?'':list.length?list.slice(0,150).map(p=>card(p)).join('')+(list.length>150?`<p class="muted">Showing the first 150 of ${list.length}. Search to narrow down.</p>`:''):`<p class="muted">${S.pol.length?'No policies match.':'No policies yet. Upload your first policy PDF above.'}</p>`;
   $('#tf').innerHTML=TYPES.map(t=>`<button type="button" class="chip" aria-pressed="${t===S.filter}" data-t="${t}">${t}</button>`).join('');
+  $('#agentList').innerHTML=agentNames().slice(0,200).map(n=>`<option value="${esc(n)}">`).join('');
   $('#subList').innerHTML=S.subs.map(s=>`<option value="${esc(s.name)}">`).join('');
   $('#subChips').innerHTML=S.subs.length?S.subs.map(s=>`<span class="chip">${esc(s.name)}${s.share!==null?' · '+esc(s.share)+'%':''}</span>`).join(''):'<span class="muted">None saved yet. They are added automatically when you save a policy.</span>';
   paintPay();paintAcct();paintSetup();
@@ -966,6 +979,7 @@ for(const id of ['f_od','f_net','c_rate','c_share'])$('#'+id).addEventListener('
 for(const k of ['base','amt','pay'])$('#c_'+k).addEventListener('input',()=>{C(k).dataset.manual=C(k).value.trim()?'1':'';if(k==='base')C('amt').dataset.manual='';if(k!=='pay')C('pay').dataset.manual='';calc()});
 $('#f_sub').addEventListener('change',()=>{subShare();calc()});
 $('#f_name').addEventListener('change',autoFill);
+$('#f_agent').addEventListener('change',()=>{if(!S.editRow&&agentExpand()){$('#autoNote').textContent=`Agent / broker set to “${F('agent').value}”, as saved on your earlier policies. You can change it.`;$('#autoNote').classList.remove('hide')}});
 for(const id of ['f_type','f_from'])$('#'+id).addEventListener('change',rateFill);
 $('#c_rate').addEventListener('input',()=>{S.autoRate=null;$('#rateNote').classList.add('hide')});
 $('#e_on').addEventListener('change',()=>{showType();premCalc();calc();rateFill()});

@@ -1,5 +1,5 @@
 // Network first, so every update reaches the app the next time it opens.
-const C = 'policy-repo-v7';
+const C = 'policy-repo-v8';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
