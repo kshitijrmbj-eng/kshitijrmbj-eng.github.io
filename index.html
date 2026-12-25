@@ -7,6 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <script src="config.js"></script>
+<script src="helper.js"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 <title>Policy repository</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -91,12 +92,20 @@ dialog h3{font-size:20px;margin-bottom:6px}
 .pc{display:none}@media(pointer:fine){.pc{display:inline}.ph{display:none}}
 #install{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
 .chk{display:flex;gap:10px;align-items:center;font-size:15px;color:var(--ink);margin-bottom:10px}.chk input{width:22px;height:22px;min-height:0;margin:0;flex:none}
+#askForm{flex-wrap:nowrap;margin-top:12px}#askForm input{flex:1}#ask .chips{margin-top:10px}#ask .chip{cursor:pointer;font-weight:500}#askOut>.row{margin-top:16px;flex-wrap:nowrap}#askOut>.row h3{font-size:20px}
 .endts{border-top:1px dashed var(--line);padding-top:6px;font-size:14px}.endts ul{margin:4px 0 0;padding-left:18px}.endts li{margin:2px 0}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
 <header><div class="wrap"><h1>Policy repository</h1><div class="row"><span id="hstat">Signed out</span><button id="install" type="button" class="hide" title="Install as an app on this computer or phone">Install app</button><button id="signin" type="button" class="ghost" style="background:#fff;color:#1240e0;border-color:#fff">Sign in with Google</button></div></div></header>
 <div id="gate" class="band hide"><div class="wrap msg err" id="gateMsg"></div></div>
+
+<section id="ask" class="band"><div class="wrap">
+  <h2>Helper</h2>
+  <form id="askForm" class="row" autocomplete="off"><input id="askQ" type="text" enterkeyhint="go" aria-label="Ask the helper" placeholder="e.g. renewals next month"><button type="submit">Ask</button></form>
+  <div class="chips" id="askChips"></div>
+  <div id="askOut" aria-live="polite"></div>
+</div></section>
 
 <section id="alerts" class="band"><div class="wrap">
   <div class="row sp">
@@ -829,14 +838,14 @@ async function save(ev){
   if(!p.sub){fmsg('Please enter the sub-agent name.','err');F('sub').focus();return}
   if(!p.paymode){fmsg('Please choose how the premium was paid.','err');$('#p_mode').focus();return}
   if(!p.no){fmsg('Please enter the policy number.','err');F('no').focus();return}
-  const fh=S.editRow?null:S.fh,permP=S.editRow?null:delAsk();
+  const fh=S.editRow?null:S.fh,permP=S.editRow||!S.file?null:delAsk();
   S.busy=true;$('#saveBtn').disabled=true;fmsg('');
   // Block duplicates: check what is loaded, then the live sheet (another phone may have added it).
   let dup=S.pol.find(x=>x.row!==S.editRow&&sameP(x,p));
   if(!dup&&!S.editRow){try{const live=(dig(await call(SHEETS,'get_values',{spreadsheetId:sid(),range:'Policies!A2:J'}),'values')||[]).map((r,k)=>({row:k+2,insurer:r[2]||'',no:r[3]||'',name:r[4]||'',to:r[9]||''}));const h=live.find(x=>sameP(x,p));if(h){await loadData();dup=S.pol.find(x=>sameP(x,p))||h}}catch{}}
   if(dup){S.busy=false;$('#saveBtn').disabled=false;dupBlock(dup,S.editRow?'Another entry already has this policy number':'This policy is already in your register');return}
   const edit=S.editRow,old=S.editOld;
-  const st=edit?['Update the Policy Register','Calendar reminder']:['Upload the PDF to Google Drive','Add a Google Calendar reminder','Save to the Policy Register'];
+  const st=edit?['Update the Policy Register','Calendar reminder']:[S.file?'Upload the PDF to Google Drive':'No PDF to upload','Add a Google Calendar reminder','Save to the Policy Register'];
   if(!edit&&p.type==='Fire'&&p.locs.length)st.push('Save fire locations');
   const paidNow=!edit&&!/credit/i.test(p.paymode)&&(p.prem??p.net);if(paidNow)st.push('Record the payment in the Payment register');
   const newSub=!S.subs.some(s=>s.name.toLowerCase()===p.sub.toLowerCase());if(newSub)st.push(`Remember sub-agent ${p.sub}`);
@@ -850,7 +859,7 @@ async function save(ev){
       step(0,'run');const row=polRow(p);row[0]=fmtD(old.saved)||row[0];
       await call(SHEETS,'update_values',{spreadsheetId:sid(),range:`Policies!A${edit}:AH${edit}`,values:[row]});step(0,'done','Updated the Policy Register');i=2;
     }else{
-      step(0,'run');p.pdf=await upload(S.file,p);step(0,'done','PDF saved in your Drive folder');
+      if(S.file){step(0,'run');p.pdf=await upload(S.file,p);step(0,'done','PDF saved in your Drive folder')}else step(0,'done','Entered without a PDF');
       step(1,'run');try{p.cal=await addReminder(p);S.calState='ok';step(1,'done','Calendar reminder '+p.cal.toLowerCase())}catch(e){p.cal='Not added';S.calState='err';S.calErr=errText(e,CAL);step(1,'fail','Calendar: '+S.calErr)}
       step(2,'run');await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Policies!A1',values:[polRow(p)]});step(2,'done','Saved to the Policy Register');i=3;
       if(p.type==='Fire'&&p.locs.length){step(i,'run');await call(SHEETS,'append_values',{spreadsheetId:sid(),range:"'Fire locations'!A1",values:p.locs.map((l,k)=>[T(p.no),T(p.name),k+1,T(l.address),T(l.occupancy),l.sumInsured??'',dmy(new Date())])});step(i,'done');i++}
@@ -858,7 +867,7 @@ async function save(ev){
     }
     if(newSub){step(i,'run');await call(SHEETS,'append_values',{spreadsheetId:sid(),range:"'Sub-agents'!A1",values:[[T(p.sub),p.comm.share??'',dmy(new Date())]]});S.subs.push({name:p.sub,share:p.comm.share});step(i,'done');i++}
     if(newBrk){step(i,'run');try{await rememberBroker(p);step(i,'done','Saved in the Brokers tab')}catch(e){step(i,'fail','Brokers tab: '+errText(e,SHEETS))}i++}
-    const delMsg=edit?'':await delPicked(fh,permP);
+    const delMsg=edit||!S.file?'':await delPicked(fh,permP);
     fmsg(`${edit?'Updated':'Saved'} ${p.name}’s ${p.type.toLowerCase()} policy. Expires ${fmtD(p.to)}.${delMsg}`,'ok');
     resetForm();await loadData();
   }catch(e){
@@ -934,6 +943,7 @@ function paint(){
   $('#subList').innerHTML=S.subs.map(s=>`<option value="${esc(s.name)}">`).join('');
   $('#subChips').innerHTML=S.subs.length?S.subs.map(s=>`<span class="chip">${esc(s.name)}${s.share!==null?' · '+esc(s.share)+'%':''}</span>`).join(''):'<span class="muted">None saved yet. They are added automatically when you save a policy.</span>';
   paintPay();paintAcct();paintSetup();
+  if(S.ask)$('#askOut').innerHTML=askHtml(S.ask);
 }
 function credList(){return S.pol.filter(p=>dueFor(p)>0).sort((a,b)=>(pd(a.saved)||pd(a.from)||0)-(pd(b.saved)||pd(b.from)||0))}
 function payList(){const m=$('#payMon').value||'all';return S.pays.filter(x=>m==='all'||(pd(x.date)&&ymd(pd(x.date)).slice(0,7)===m)).sort((a,b)=>(pd(b.date)||0)-(pd(a.date)||0)||b.row-a.row)}
@@ -1037,14 +1047,95 @@ document.addEventListener('click',async e=>{
     try{const r=await addReminder({...p,locs:[],addons:[],comm:{}});await call(SHEETS,'update_values',{spreadsheetId:sid(),range:`Policies!AC${p.row}`,values:[[T(r)]]});S.calState='ok';await loadData()}
     catch(err){S.calState='err';S.calErr=errText(err,CAL);rm.disabled=false;rm.textContent='Add reminder';paintSetup();alertMsg(S.calErr)}}
 });
+/* ---------- helper (free, runs on this device; requests are read by helper.js) ---------- */
+const ASK_EG=['Renewals this month','Pending payments','Payments received this month','Commission this month','Help'];
+const plural=(n,w)=>`${n} ${n===1?w:w==='policy'?'policies':w+'s'}`;
+const askHay=p=>[p.name,p.no,p.reg,p.phone,p.sub,p.insurer,p.agent,p.model].join(' ').toLowerCase();
+function askHit(p,toks){if(!toks.length)return true;const h=askHay(p);if(toks.every(t=>h.includes(t)))return true;const j=nk(toks.join(''));return j.length>=4&&[p.no,p.reg,p.phone].some(v=>nk(v).includes(j))}
+// Filter by words, policy type and sub-agent. A type word that finds nothing is tried as part of a name (e.g. "Fire Safety Works").
+function askFilter(list,a){
+  const sub=a.sub?a.sub.split(' '):[],ok=p=>sub.every(t=>String(p.sub).toLowerCase().includes(t));
+  const r=list.filter(p=>(!a.type||p.type===a.type)&&ok(p)&&askHit(p,a.tokens));
+  return r.length||!a.type||!a.tokens.length?r:list.filter(p=>ok(p)&&askHit(p,[...a.tokens,a.typeWord]));
+}
+const inPer=(v,per)=>{const d=pd(v);return !!d&&d>=per.from&&d<=per.to};
+const byExp=(a,b)=>(pd(a.to)||0)-(pd(b.to)||0);
+function askHtml(a){
+  const who=[a.type,a.sub&&`sub-agent “${a.sub}”`,a.tokens?.length&&`“${a.tokens.join(' ')}”`].filter(Boolean).join(', ');
+  const ttl=(t,sub)=>`<div class="row sp"><h3>${esc(t+(who?' · '+who:''))}</h3><button type="button" class="ghost" data-askclear>Clear</button></div>${sub?`<p class="muted">${esc(sub)}</p>`:''}${S.cfg&&needSign()?'<p class="muted">Showing the copy saved on this device. Sign in to get the latest.</p>':''}`;
+  const cards=(l,fn=card)=>`<div class="cards">${l.slice(0,30).map(p=>fn(p)).join('')}</div>${l.length>30?`<p class="muted">Showing the first 30 of ${l.length}. Add a name or type to narrow down.</p>`:''}`;
+  const table=(heads,rows,foot)=>`<div class="scroll"><table class="stack"><thead><tr>${heads.map((t,i)=>`<th${i&&i>=heads.length-foot.n?' class="n"':''}>${esc(t)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((v,i)=>`<td${i&&i>=heads.length-foot.n?' class="n"':''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const rs=n=>inr(r2(n))||'₹0';
+  if(a.kind==='help')return `<div class="row sp"><h3>What you can type</h3><button type="button" class="ghost" data-askclear>Clear</button></div><ul style="padding-left:20px">${[
+    ['Find a policy','Ramesh Kumar · MH12AB1234 · how many motor policies · policies started last month'],
+    ['Renewals','renewals next 15 days · expired policies · motor renewals in March'],
+    ['Pending payments','pending payments · how much does Ramesh owe'],
+    ['WhatsApp reminders','payment reminder Ramesh · renewal reminder for motor'],
+    ['Record a payment','received 5000 from Ramesh by UPI ref 12345'],
+    ['Payments and commission','payments received this month · commission last month · payout pending for sub-agent Suresh'],
+    ['Add a policy without a PDF','add motor policy for Ramesh Kumar, phone 9876543210, policy no ABC/123, company ICICI Lombard, from 01/01/2027 to 31/12/2027, premium 12500']
+  ].map(([t,e])=>`<li style="margin:6px 0"><b>${esc(t)}</b><br><span class="muted">${esc(e)}</span></li>`).join('')}</ul><p class="muted">The helper is free and works on this device. It understands requests like these, not every sentence.</p>`;
+  if(!S.cfg)return `<div class="msg">Sign in and set up your repository first. Then the helper can look through your policies.</div>`;
+  if(a.kind==='note')return `<div class="msg">${esc(a.msg)}</div>`;
+  if(a.kind==='record'){
+    const l=askFilter(credList(),a);
+    return ttl('Record '+rs(a.amt),l.length?'Pick the policy this payment is for. Nothing is saved until you check it and tap Save payment.':'No policy with a pending credit balance matches. Check the name, or look at “Pending payments”.')+`<div class="cards">${l.slice(0,30).map(p=>`<article class="card"><div class="row sp"><span class="tag w">Due ${esc(inr(dueFor(p)))}</span><span class="tag">${esc(p.type)}</span></div><h3>${esc(p.name)}</h3><span class="muted">${esc([p.insurer,p.no,p.reg].filter(Boolean).join(' · '))}</span><div class="acts"><button type="button" data-askpay="${p.row}">Use this policy</button></div></article>`).join('')}</div>`;
+  }
+  if(a.kind==='pending'||(a.kind==='remind'&&a.about==='payment')){
+    const l=askFilter(credList(),a);
+    return ttl(a.kind==='remind'?'Payment reminders':'Premium pending on credit',`${plural(l.length,'policy')}, ${rs(l.reduce((t,p)=>t+dueFor(p),0))} due as of today.${a.period?' Pending amounts are always shown as of today.':''}${a.kind==='remind'&&l.length?' “Payment reminder” opens WhatsApp with the message ready.':''}`)+cards(l,credCard);
+  }
+  if(a.kind==='received'){
+    const l=askFilter(S.pays.map(x=>{const p=S.pol.find(q=>sameP(q,x));return {...x,type:p?.type||'',sub:p?.sub||'',reg:p?.reg||''}}),a).filter(x=>!a.period||inPer(x.date,a.period)).sort((x,y)=>(pd(y.date)||0)-(pd(x.date)||0)||y.row-x.row);
+    return ttl(`Payments received${a.period?', '+a.period.label:''}`,`${plural(l.length,'payment')}, total ${rs(l.reduce((t,x)=>t+(x.amt||0),0))}.${l.length>50?' Showing the latest 50.':''}`)+(l.length?table(['Date','Insured','Policy no','Received by','Amount'],l.slice(0,50).map(x=>[fmtD(x.date),x.name,x.no,x.mode,inr(x.amt)]),{n:1}):'');
+  }
+  if(a.kind==='commission'){
+    const l=askFilter(S.pol.filter(p=>num(p.camt)!==null&&(!a.period||inPer(p.from,a.period))),a),g={};
+    for(const p of l){const k=p.sub||'(none)',o=g[k]??={n:0,c:0,pend:0,net:0};o.n++;o.c+=num(p.camt)||0;if(p.cstatus!=='Paid')o.pend+=num(p.cpay)||0;o.net+=num(p.cnet)||0}
+    const sum=k=>Object.values(g).reduce((t,o)=>t+o[k],0);
+    return ttl(`Commission${a.period?', '+a.period.label:', all time'}`,l.length?`By policy start date. Commission ${rs(sum('c'))}, sub-agent payout pending ${rs(sum('pend'))}, your net ${rs(sum('net'))}.`:'No commission entries match.')+(l.length?table(['Sub-agent','Policies','Commission','Payout pending','Your net'],Object.entries(g).sort((x,y)=>x[0].localeCompare(y[0])).map(([k,o])=>[k,o.n,rs(o.c),rs(o.pend),rs(o.net)]),{n:4}):'');
+  }
+  if(a.kind==='renewals'||(a.kind==='remind'&&(a.about==='renewal'||!a.tokens.length&&!a.sub))){
+    const named=a.tokens.length||a.sub;
+    const base=a.period?S.pol.filter(p=>inPer(p.to,a.period)):a.expired?S.pol.filter(p=>daysTo(p.to)!==null&&daysTo(p.to)<0):named?S.pol:dueList();
+    const l=askFilter(base,a).sort(a.expired||(named&&!a.period)?(x,y)=>byExp(y,x):byExp);
+    return ttl(a.kind==='remind'?'Renewal reminders':a.expired?'Expired policies':'Renewals'+(a.period?', '+a.period.label:''),`${plural(l.length,'policy')}${a.period||a.expired?'':named?', latest expiry first':' expiring within one month or lapsed in the last 30 days'}.${a.kind==='remind'&&l.length?' “Renewal reminder” opens WhatsApp with the message ready.':''}`)+cards(l);
+  }
+  const l=askFilter(a.period?S.pol.filter(p=>inPer(p.from,a.period)):S.pol,a).sort(byInception);
+  if(!l.length)return ttl('Nothing found','No policy matches. Try a name, policy number, vehicle number or phone, or type “help” to see what I understand.');
+  return ttl(a.period?`Policies starting ${a.period.label}`:'Policies',`${plural(l.length,'policy')}, total premium ${rs(l.reduce((t,p)=>t+premOf(p),0))}.`)+cards(l);
+}
+function ask(text){
+  let a=parseAsk(text);
+  if(a.kind==='add'&&S.cfg){
+    if(!$('#f').classList.contains('hide'))a={kind:'note',msg:'A policy form is already open below. Save or cancel it first, then ask again.'};
+    else{
+      resetForm();steps([]);
+      fillForm({policyType:a.type,insurer:a.insurer,policyNumber:a.no,insuredName:a.name,agentName:a.agent,periodFrom:a.from,periodTo:a.to,sumInsured:a.si,netPremium:a.net,totalPremium:a.prem,phone:a.phone,sub:a.sub,motor:{registrationNo:a.reg,makeModel:a.model}});
+      fmsg('Filled in what you typed. Check it, complete the rest and tap Save policy. This entry has no PDF; if you have the PDF, cancel and upload it instead.');
+      S.ask=null;$('#askOut').innerHTML='';$('#fmsg').scrollIntoView({behavior:'smooth',block:'start'});return;
+    }
+  }
+  S.ask=a;$('#askOut').innerHTML=askHtml(a);
+  if(a.kind==='record'&&S.cfg&&a.tokens.length){const l=askFilter(credList(),a);if(l.length===1)openPay(l[0],a)}
+}
+$('#askChips').innerHTML=ASK_EG.map(t=>`<button type="button" class="chip" data-ask="${esc(t)}">${esc(t)}</button>`).join('');
+$('#askForm').addEventListener('submit',e=>{e.preventDefault();const t=$('#askQ').value.trim();if(t)ask(t)});
+$('#ask').addEventListener('click',e=>{
+  const c=e.target.closest('[data-ask]'),p=e.target.closest('[data-askpay]');
+  if(c){$('#askQ').value=c.dataset.ask;ask(c.dataset.ask)}
+  if(p){const x=S.pol.find(q=>q.row==p.dataset.askpay);if(x)openPay(x,S.ask||{})}
+  if(e.target.closest('[data-askclear]')){S.ask=null;$('#askQ').value='';$('#askOut').innerHTML=''}
+});
 /* ---------- payment register ---------- */
-function openPay(p){
+function openPay(p,x={}){
   S.payFor=p;const due=dueFor(p);
   $('#pd_info').textContent=`${p.name} · ${p.insurer} · policy no. ${p.no}. Premium incl. GST ${inr(premOf(p))}, received ${inr(paidFor(p))||'₹0'}, balance due ${inr(due)||'₹0'}.`;
   const hist=paysFor(p).sort((a,b)=>(pd(a.date)||0)-(pd(b.date)||0));let run=0;
   $('#pd_hist').innerHTML=hist.length?`<table style="font-size:14px"><thead><tr><th>Date</th><th>Received by</th><th class="n">Amount</th><th class="n">Balance</th></tr></thead><tbody>${hist.map(x=>{run+=x.amt||0;return `<tr><td>${esc(fmtD(x.date))}</td><td>${esc([x.mode,x.acct].filter(Boolean).join(' · '))}</td><td class="n">${esc(inr(x.amt))}</td><td class="n">${esc(inr(r2(Math.max(0,premOf(p)-run)))||'₹0')}</td></tr>`}).join('')}</tbody></table>`:'<p class="muted">No payment received yet.</p>';
   $('#acctList').innerHTML=[...new Set(S.pays.map(x=>x.acct).filter(Boolean))].map(a=>`<option value="${esc(a)}">`).join('');
   $('#pd_amt').value=due||'';$('#pd_ref').value='';$('#pd_acct').value='';$('#pd_date').value=dmy(today());$('#pd_mode').value='Cash';$('#pd_msg').innerHTML='';
+  if(x.amt)$('#pd_amt').value=x.amt;if(x.mode)$('#pd_mode').value=x.mode;if(x.date)$('#pd_date').value=dmy(x.date);if(x.ref)$('#pd_ref').value=x.ref;if(x.acct)$('#pd_acct').value=x.acct;
   $('#payDlg').showModal();$('#pd_amt').focus();
 }
 $('#pd_cancel').addEventListener('click',()=>$('#payDlg').close());
@@ -1060,7 +1151,7 @@ $('#payForm').addEventListener('submit',async e=>{
   try{
     await call(SHEETS,'append_values',{spreadsheetId:sid(),range:'Payments!A1',values:[payRow(p,amt,$('#pd_mode').value,$('#pd_ref').value.trim(),d,full?'Credit recovered in full':'Part payment against credit',$('#pd_acct').value.trim())]});
     if(full)await call(SHEETS,'update_values',{spreadsheetId:sid(),range:`Policies!AG${p.row}`,values:[['Received']]});
-    $('#payDlg').close();await loadData();
+    $('#payDlg').close();if(S.ask?.kind==='record')S.ask={kind:'note',msg:`Recorded ${inr(amt)} from ${p.name}.`};await loadData();
     fmsg(`Recorded ${inr(amt)} from ${p.name}.${full?' The credit is fully recovered.':` Still due: ${inr(r2(due-amt))}.`}`,'ok');
   }catch(err){bad(errText(err,SHEETS))}
   finally{S.busy=false;$('#pd_save').disabled=false;$('#pd_save').textContent='Save payment'}
